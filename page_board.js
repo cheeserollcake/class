@@ -34,15 +34,22 @@ async function load() {
   return B.loading;
 }
 let saveT = null;
+let savePend = null;
 function save() {
   clearTimeout(saveT);
   try { captureShapes(); } catch (e) { /* 모양 기억 실패해도 저장은 */ }
   const id = B.index.cur, data = B.data;
-  saveT = setTimeout(async () => {
+  savePend = async () => {
+    savePend = null;
     try { await APP.api('kvSet', { key: keyOf(id), value: JSON.stringify(data) }); }
     catch (e) { toast(e.message === 'TOOBIG' ? '학급보드판 내용이 너무 많아요. 글상자를 조금 지워 주세요.' : errMsg(e), true); }
-  }, 700);
+  };
+  saveT = setTimeout(() => savePend && savePend(), 700);
 }
+// 창을 닫거나 다른 탭으로 갈 때 기다리던 저장을 바로 보내기
+const flushSave = () => { if (savePend) { clearTimeout(saveT); savePend(); } };
+window.addEventListener('pagehide', flushSave);
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
 const saveIndex = () => APP.api('kvSet', { key: 'board:index', value: JSON.stringify(B.index) }).catch((e) => toast(errMsg(e), true));
 async function flush() { if (saveT) { clearTimeout(saveT); saveT = null; try { await APP.api('kvSet', { key: keyOf(B.index.cur), value: JSON.stringify(B.data) }); } catch (e) { /* 다음에 */ } } }
 async function switchTo(id) {
@@ -161,6 +168,20 @@ function syncWidgets() {
 
 /* ---------- 배치 ---------- */
 const bucketOf = (W) => String(Math.round(W / 60) * 60);
+/* 배치는 계정에 하나만 저장(main): 어느 화면에서 열어도 같은 배치를 화면 너비에 맞춰 크기만 바꿔 보여 줌
+   (예전처럼 화면 너비마다 따로 저장하면, 너비가 몇 px만 달라져도 다른 배치가 나와서 정렬이 바뀌어 보였음) */
+const MAINK = 'main';
+const realKeys = (L) => L && Object.keys(L).some((x) => x[0] !== '_');
+function mainLayout() {
+  const L = B.data.layouts || (B.data.layouts = {});
+  if (realKeys(L[MAINK]) && L[MAINK]._w) return L[MAINK];
+  // 예전 배치 옮기기: 가장 넓은 화면에서 저장한 배치를 기준으로
+  const keys = Object.keys(L).filter((k) => k !== MAINK && realKeys(L[k]) && Number(k)).sort((a, b) => Number(b) - Number(a));
+  if (!keys.length) return null;
+  const src = L[keys[0]], m = { ...JSON.parse(JSON.stringify(src)), _w: Number(keys[0]), _z: src._z || 1 };
+  B.data.layouts = { [MAINK]: m };
+  return m;
+}
 /* 묶음 모양: 묶인 상자들의 서로 간 위치를 기억해서, 어느 화면 크기에서도 같은 모양으로 놓기 */
 function groupsNow() {
   const g = {}; B.data.items.forEach((it) => { if (it.g) (g[it.g] = g[it.g] || []).push(it.id); });
@@ -182,8 +203,8 @@ function shapeOf(gid, ids) {
 }
 function captureShapes() {
   if (!B.data || !B.canvas) return;
-  const G = groupsNow(), bk = bucketOf(B.canvas.clientWidth), L = B.data.layouts[bk];
-  const src = L && Object.keys(L).some((x) => x !== '_z') ? L : B.cur;
+  const G = groupsNow(), L = mainLayout();
+  const src = L || B.cur;
   const out = {};
   Object.entries(G).forEach(([gid, ids]) => { const r = relOf(ids, src) || shapeOf(gid, ids); if (r) out[gid] = r; });
   B.data.gshape = out;
@@ -233,32 +254,33 @@ function autoLayout(W) {
    - 아무 배치도 없으면 열 맞춤 자동 정렬 */
 function place() {
   if (!B.canvas || !B.canvas.isConnected) return;
-  const W = B.canvas.clientWidth, H = B.canvas.clientHeight, bk = bucketOf(W), L = B.data.layouts;
-  const has = (k) => L[k] && Object.keys(L[k]).some((x) => x !== '_z');
+  const W = B.canvas.clientWidth, H = B.canvas.clientHeight;
   let pos, z = 1;
   B.inner.style.zoom = 1;
-  if (has(bk)) { pos = L[bk]; z = L[bk]._z || 1; }
-  else {
-    const keys = Object.keys(L).filter(has).map(Number);
-    if (keys.length) {
-      const src = keys.sort((a, b) => Math.abs(a - W) - Math.abs(b - W))[0], sz = L[src]._z || 1;
-      pos = L[src]; z = sz * (W / src);
-    }
-  }
+  const M = mainLayout();
+  if (M) { pos = M; z = (M._z || 1) * (W / M._w); }
   const auto = !pos;
   if (auto) {   // 자동 정렬: 열 수를 늘려 가며 한 화면(세로)에 다 들어가게
     z = 1; pos = autoLayout(W);
     const hOf = (ps) => Math.max(0, ...Object.keys(ps).map((id) => { const e = B.inner.querySelector(`[data-id="${id}"]`); return ps[id].y + (e ? e.offsetHeight : 0); }));
     for (let i = 0; i < 12 && H > 120 && hOf(pos) * z > H && z > 0.4; i++) { z = Math.max(0.4, z * 0.9); pos = autoLayout(W / z); }
   }
-  pos = applyShapes(pos, has(bk) ? L[bk] : null);   // 묶음은 어느 화면에서도 같은 모양
+  pos = applyShapes(pos, M);   // 묶음은 어느 화면에서도 같은 모양
   // 새로 생긴 상자는 지금 보이는 화면의 왼쪽 위에
   const els = {}; B.inner.querySelectorAll('.bi').forEach((e) => { els[e.dataset.id] = e; });
   const cur = {}; let nNew = 0;
   B.data.items.forEach((it) => {
     const el = els[it.id]; if (!el) return;
     let p = pos[it.id];
-    if (!p) { const w = Math.min(240, W / z); p = { x: B.canvas.scrollLeft / z + 10 + nNew * 20, y: B.canvas.scrollTop / z + 10 + nNew * 20, w }; nNew++; }
+    if (!p) {   // 새 상자: 지금 보이는 화면에서 다른 상자와 겹치지 않는 첫 자리
+      const w = Math.min(240, W / z); el.style.width = w + 'px'; const hh = el.offsetHeight || 60;
+      const x0 = B.canvas.scrollLeft / z + 10, y0 = B.canvas.scrollTop / z + 10, vw = W / z, vh = Math.max(H / z, 400);
+      const rects = Object.entries(cur).concat(Object.entries(pos).filter(([id]) => !cur[id] && els[id])).map(([id, q]) => ({ x: q.x, y: q.y, w: q.w || 200, h: (els[id] && els[id].offsetHeight) || q.h || 60 }));
+      const free = (x, y) => rects.every((r) => x + w + 6 <= r.x || r.x + r.w + 6 <= x || y + hh + 6 <= r.y || r.y + r.h + 6 <= y);
+      let spot = null;
+      for (let y = y0; !spot && y < y0 + vh * 3; y += 20) for (let x = x0; x + w <= x0 + Math.max(vw - 10, w); x += 20) if (free(x, y)) { spot = { x, y }; break; }
+      p = { ...(spot || { x: x0 + nNew * 20, y: y0 + nNew * 20 }), w }; nNew++;
+    }
     el.style.width = p.w + 'px'; el.style.left = p.x + 'px'; el.style.top = p.y + 'px';
     el.style.height = p.h && it.type !== 'image' ? p.h + 'px' : '';
     if (it.type === 'widget') fitSub(el, !!p.h);
@@ -267,6 +289,12 @@ function place() {
   z = Math.max(0.35, Math.min(z, 1.6));
   B.inner.style.zoom = z;
   B.cur = cur; B.z = z; B.auto = auto;
+  // 처음 자동 정렬한 배치나 새로 생긴 상자 자리도 계정에 저장해서 다음에 열 때 그대로
+  if (B.data.items.length && (!M || B.data.items.some((it) => cur[it.id] && !M[it.id]))) {
+    const m = M || { _w: W, _z: z };
+    Object.entries(cur).forEach(([id, p]) => { if (!m[id]) m[id] = { ...p }; });
+    B.data.layouts = { [MAINK]: m }; save();
+  }
   sizeInner(); updateGbox();
 }
 /* 보드는 끝없이 넓음: 화면 밖으로 치운 상자까지 스크롤(또는 바탕을 끌어서)로 볼 수 있게 크기 맞추기 */
@@ -280,9 +308,9 @@ function sizeInner(extraX, extraY) {
 }
 /* 이 화면 크기의 배치로 지금 모습을 저장 (끌기·크기 바꾸기 시작할 때) */
 function pin() {
-  const bk = bucketOf(B.canvas.clientWidth);
-  if (!B.data.layouts[bk] || !Object.keys(B.data.layouts[bk]).some((x) => x !== '_z')) B.data.layouts[bk] = { ...JSON.parse(JSON.stringify(B.cur || {})), _z: B.z || 1 };
-  return B.data.layouts[bk];
+  const M = mainLayout(); if (M) return M;
+  B.data.layouts = { [MAINK]: { ...JSON.parse(JSON.stringify(B.cur || {})), _w: B.canvas.clientWidth, _z: B.z || 1 } };
+  return B.data.layouts[MAINK];
 }
 
 /* ---------- 상자 그리기 ---------- */
@@ -419,7 +447,7 @@ async function editLink(it) {
   save(); render(); toast(it.link ? '링크를 걸었어요' : '링크를 없앴어요');
 }
 function resize(it, el, k) {
-  const L = pin(), z = L._z || 1, Wu = B.canvas.clientWidth / z, p = L[it.id] || { x: 0, y: 0, w: el.offsetWidth };
+  const L = pin(), z = B.z || 1, Wu = B.canvas.clientWidth / z, p = L[it.id] || { x: 0, y: 0, w: el.offsetWidth };
   const w = Math.max(60, Math.min(Wu, p.w * k));
   it.w = w; L[it.id] = { ...p, w };
   save(); place();
@@ -435,7 +463,7 @@ function removeItem(it) {
 /* 모서리를 끌어서 크기 바꾸기 (이미지는 비율 그대로) */
 function resizeDrag(ev, el, it) {
   ev.preventDefault(); ev.stopPropagation(); pushUndo();
-  const L = pin(), z = L._z || 1, Wu = B.canvas.clientWidth / z;
+  const L = pin(), z = B.z || 1, Wu = B.canvas.clientWidth / z;
   const p0 = { ...(L[it.id] || { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth }) }, h0 = p0.h || el.offsetHeight, sx = ev.clientX, sy = ev.clientY;
   ev.target.setPointerCapture(ev.pointerId); el.classList.add('dragging');
   let p = { ...p0 };
@@ -505,7 +533,7 @@ function updateGbox() {
 /* 묶음(또는 고른 것들) 크기 함께 바꾸기: 왼쪽 위를 기준으로 같은 비율로 */
 function groupResize(ev) {
   ev.preventDefault();
-  const L = pin(), z = L._z || 1, box = selBox(); if (!box) return;
+  const L = pin(), z = B.z || 1, box = selBox(); if (!box) return;
   pushUndo();
   const parts = selItems().map((it) => {
     const el = B.inner.querySelector(`[data-id="${it.id}"]`); if (!el) return null;
@@ -549,8 +577,17 @@ function undo() {
   if (!B.hist || !B.hist.length) return toast('되돌릴 작업이 없어요');
   const o = JSON.parse(B.hist.pop()); B.data.items = o.items; B.data.layouts = o.layouts; save(); render();
 }
+/* 보드에서 복사·잘라내기 하면 컴퓨터 클립보드에도 "보드 상자" 표시를 남김
+   → 예전에 다른 곳에서 복사해 둔 이미지가 대신 붙는 일을 막음 */
+const CLIP_MARK = 'classapp-board-clip:';
+let clipStamp = '';
+function markClipboard() {
+  clipStamp = CLIP_MARK + Date.now().toString(36);
+  try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(clipStamp).catch(() => {}); } catch (e) { /* 안 됨 */ }
+}
 function copySel(cut) {
   const its = selItems(); if (!its.length) return;
+  markClipboard();
   if (its.length === 1 && its[0].type === 'widget') {
     if (!cut) return toast('불러온 상자는 복사할 수 없어요. Ctrl+X → Ctrl+V로 맨 위로 올릴 수는 있어요.');
     B.clip = { moveId: its[0].id }; toast('붙여넣으면(Ctrl+V) 맨 위로 올라와요'); return;
@@ -594,8 +631,8 @@ document.addEventListener('keydown', async (e) => {
   const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
   if (mod && k === 'z') { e.preventDefault(); undo(); }
   else if (mod && k === 'g' && B.sels && B.sels.size) { e.preventDefault(); e.shiftKey ? ungroupSel() : groupSel(); }
-  else if (mod && k === 'c' && B.sels && B.sels.size) { e.preventDefault(); copySel(false); }
-  else if (mod && k === 'x' && B.sels && B.sels.size) { e.preventDefault(); copySel(true); }
+  else if (mod && k === 'c' && B.sels && B.sels.size) { copySel(false); }   // 기본 동작은 막지 않음 → 아래 copy 이벤트에서 클립보드 표시
+  else if (mod && k === 'x' && B.sels && B.sels.size) { copySel(true); }
   else if (k === 'escape' && B.sels && B.sels.size) { B.multi = false; select(null); }
   else if (mod && k === 'v' && B.clip) {
     // 붙여넣기 이벤트가 안 오는 브라우저도 있어서, 잠깐 기다렸다가 직접 붙여넣기 (이미지를 복사해 둔 경우는 이미지 우선)
@@ -610,15 +647,22 @@ document.addEventListener('keydown', async (e) => {
     B.sels.clear(); B.sel = null; save(); render();
   }
 });
+['copy', 'cut'].forEach((ev) => document.addEventListener(ev, (e) => {
+  if (!boardActive() || editing() || !clipStamp || !B.clip) return;
+  try { e.clipboardData.setData('text/plain', clipStamp); e.preventDefault(); } catch (x) { /* 안 됨 */ }
+}));
 document.addEventListener('paste', (e) => {
   if (!boardActive() || editing()) return;
-  const f = [...((e.clipboardData || {}).items || [])].find((x) => x.kind === 'file' && /^image\//.test(x.type));
+  const cd = e.clipboardData || {}, tx = cd.getData ? cd.getData('text/plain') : '';
+  // 클립보드에 보드 상자 표시가 있으면 보드에서 복사한 것을 붙임 (다른 이미지보다 우선)
+  if (B.clip && tx && tx.indexOf(CLIP_MARK) === 0) { e.preventDefault(); if (pasteT) { clearTimeout(pasteT); pasteT = null; } pasteClip(); return; }
+  const f = [...(cd.items || [])].find((x) => x.kind === 'file' && /^image\//.test(x.type));
   if (f) { e.preventDefault(); clearTimeout(pasteT); pasteT = null; addImage(f.getAsFile()); return; }
   if (B.clip) { e.preventDefault(); if (pasteT) { clearTimeout(pasteT); pasteT = null; } pasteClip(); }
 });
 function drag(ev, el, it) {
   ev.preventDefault(); pushUndo();
-  const L = pin(), z = L._z || 1;   // 이때부터 이 화면 크기는 자유 배치
+  const L = pin(), z = B.z || 1;   // 이때부터 이 화면 크기는 자유 배치
   // 고른 상자(묶음) 모두 함께 움직임
   const parts = B.data.items.filter((x) => B.sels.has(x.id) || x === it).map((x) => {
     const e = B.inner.querySelector(`[data-id="${x.id}"]`); if (!e) return null;

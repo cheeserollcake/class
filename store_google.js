@@ -35,10 +35,24 @@ async function login(opts) {
   });
   const u = await (await gf('https://www.googleapis.com/oauth2/v3/userinfo')).json();
   const prev = email; email = String(u.email || '').toLowerCase();
+  keepSession();
   return { email, changed: !!prev && prev !== email };
 }
 const hasToken = () => !!token && Date.now() < tokenExp;
+/* 로그인 유지: 구글 로그인 토큰(최대 1시간)을 이 브라우저에 보관해서
+   새로고침하거나 새 창(학급보드판 "새 창으로")을 열어도 다시 로그인하지 않게 함 */
+const SESS_KEY = 'g_sess';
+function keepSession() { try { localStorage.setItem(SESS_KEY, JSON.stringify({ t: token, x: tokenExp, e: email })); } catch (e) { /* 저장 안 됨 */ } }
+function restore() {
+  try {
+    const o = JSON.parse(localStorage.getItem(SESS_KEY) || 'null');
+    if (o && o.t && o.x > Date.now() + 60 * 1000) { token = o.t; tokenExp = o.x; email = o.e || ''; return true; }
+    localStorage.removeItem(SESS_KEY);
+  } catch (e) { /* 없음 */ }
+  return false;
+}
 function logout() {
+  try { localStorage.removeItem(SESS_KEY); } catch (e) { /* 없음 */ }
   const t = token; token = ''; tokenExp = 0; email = '';
   try { if (t && window.google && google.accounts && google.accounts.oauth2) google.accounts.oauth2.revoke(t, () => {}); } catch (e) { /* 무시 */ }
 }
@@ -51,7 +65,7 @@ async function gf(url, opt) {
   for (let i = 0; i < 4; i++) {
     const r = await fetch(url, { ...opt, headers: { Authorization: 'Bearer ' + token, ...(opt.headers || {}) } });
     if (r.ok) return r;
-    if (r.status === 401) throw new Error('AUTH');
+    if (r.status === 401) { token = ''; tokenExp = 0; try { localStorage.removeItem(SESS_KEY); } catch (e) { /* 없음 */ } throw new Error('AUTH'); }
     if ((r.status === 429 || r.status >= 500) && i < 3) { await wait(1200 * (i + 1)); continue; }
     let msg = ''; try { msg = (await r.json()).error.message || ''; } catch (e) { /* 본문 없음 */ }
     const err = new Error(/has not been used|is disabled|accessNotConfigured|SERVICE_DISABLED/i.test(msg) ? 'APIOFF' : (r.status === 404 ? 'NOTFOUND' : r.status === 403 ? 'DENIED' : '구글 서버 오류 (' + r.status + ') ' + msg.slice(0, 120)));
@@ -411,7 +425,7 @@ async function handle(action, d) {
 }
 
 APP.google = {
-  clientId, setClientId: (v) => localStorage.setItem(CID_KEY, String(v || '').trim()), login, logout, hasToken, importDemo,
+  clientId, setClientId: (v) => localStorage.setItem(CID_KEY, String(v || '').trim()), login, logout, hasToken, restore, importDemo,
   api: (action, data) => handle(action, data || {}),
   email: () => email
 };

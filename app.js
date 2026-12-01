@@ -1036,7 +1036,7 @@ const APP = window.APP = {
 };
 
 /* ---------- 시작 ---------- */
-window.addEventListener('load', () => { if (DEMO) startApp(); else showLogin(); });
+window.addEventListener('load', () => { if (DEMO) startApp(); else if (APP.google && APP.google.restore && APP.google.restore()) { S.token = 'ok'; startApp(); } else showLogin(); });
 })();
 
 /* 숫자 입력칸에 커서가 있을 때 마우스 휠로 값이 바뀌지 않게 (화면 스크롤만) */

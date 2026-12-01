@@ -1083,3 +1083,8 @@ button.ic-only.sm .ic-hwp, button.ic-only.sm .ic-docx, button.ic-only.sm .ic-xls
 /* 교우관계 조사 입력: 가운데 정렬 */
 .sv-nav { justify-content: center; }
 .sv-list { width: fit-content; max-width: 100%; margin: 0 auto; }
+/* 학급보드판 상자 위 작은 버튼(링크·최소화·삭제 등): 작게, 이동 손잡이를 가리지 않게 */
+#main .bi-tools { top: 3px; right: 3px; gap: 2px; z-index: 2; }
+#main .bi-tools button, #main .bi-tools button.ic-only { min-height: 0 !important; min-width: 0 !important; height: 18px !important; padding: 0 4px !important; font-size: 10.5px !important; line-height: 16px !important; border-radius: 4px; }
+#main .bi-tools button .ic { width: 11px !important; height: 11px !important; }
+#main .bi-grip { z-index: 3; }
