@@ -736,6 +736,25 @@ function addText() {
   pushUndo(); B.data.items.push(it); B.sel = it.id; B.sels = new Set([it.id]); save(); render();
   setTimeout(() => { const b = B.inner.querySelector(`[data-id="${it.id}"] .bt-text`); if (b) b.focus(); }, 30);
 }
+/* GIF 안의 그림(프레임) 수 세기: 2장 이상이면 움직이는 GIF */
+function gifFrames(b) {
+  try {
+    if (b.length < 13 || b[0] !== 0x47 || b[1] !== 0x49 || b[2] !== 0x46) return 0;
+    let i = 13, n = 0;
+    if (b[10] & 0x80) i += 3 * (1 << ((b[10] & 7) + 1));
+    const skipSub = () => { while (i < b.length && b[i] !== 0) i += b[i] + 1; i++; };
+    while (i < b.length) {
+      const t = b[i];
+      if (t === 0x21) { i += 2; skipSub(); }
+      else if (t === 0x2C) {
+        n++; if (n > 1) return n;
+        const f = b[i + 9]; i += 10; if (f & 0x80) i += 3 * (1 << ((f & 7) + 1));
+        i++; skipSub();
+      } else break;   // 0x3B(끝) 또는 알 수 없는 값
+    }
+    return n;
+  } catch (e) { return 0; }
+}
 async function addImage(file) {
   if (!file || !/^image\//.test(file.type)) return toast('이미지 파일만 붙일 수 있어요', true);
   try {
@@ -744,9 +763,12 @@ async function addImage(file) {
     const k = Math.min(1, 900 / Math.max(img.naturalWidth, img.naturalHeight)), cv = document.createElement('canvas');
     cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
     const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.imageSmoothingEnabled = k < 1; cx.drawImage(img, 0, 0, cv.width, cv.height);
-    const png = /png|gif/.test(file.type), out = cv.toDataURL(png ? 'image/png' : 'image/jpeg', 0.88), mime = png ? 'image/png' : 'image/jpeg';
-    toast('이미지를 올리는 중…');
-    const j = await APP.api('uploadFile', { name: '학급보드_' + Date.now() + (png ? '.png' : '.jpg'), mime, data: out.split(',')[1] });
+    // 움직이는 GIF(움짤)는 원본 그대로 올려야 움직임 (멈춰 있는 GIF는 다른 이미지처럼 줄여서 올림)
+    const anim = /gif/i.test(file.type) && gifFrames(new Uint8Array(await file.arrayBuffer())) > 1;
+    if (anim && file.size > 15 * 1024 * 1024) return toast('움직이는 GIF가 너무 커요 (15MB 이하만 올릴 수 있어요)', true);
+    const png = /png|gif/.test(file.type), out = anim ? url : cv.toDataURL(png ? 'image/png' : 'image/jpeg', 0.88), mime = anim ? 'image/gif' : png ? 'image/png' : 'image/jpeg';
+    toast(anim ? '움직이는 GIF를 올리는 중…' : '이미지를 올리는 중…');
+    const j = await APP.api('uploadFile', { name: '학급보드_' + Date.now() + (anim ? '.gif' : png ? '.png' : '.jpg'), mime, data: out.split(',')[1] });
     B.imgs[j.fileId] = out;
     let qr = await readQR(cv);
     if (qr && !safeUrl(qr)) qr = '';
