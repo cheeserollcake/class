@@ -283,10 +283,10 @@ function place() {
     }
     el.style.width = p.w + 'px'; el.style.left = p.x + 'px'; el.style.top = p.y + 'px';
     el.style.height = p.h && it.type !== 'image' ? p.h + 'px' : '';
-    if (it.type === 'widget') fitSub(el, !!p.h);
+    if (it.type === 'widget') { fitSub(el, !!p.h); fitEvents(el); }
     cur[it.id] = { x: p.x, y: p.y, w: p.w, ...(p.h ? { h: p.h } : {}) };
   });
-  z = Math.max(0.35, Math.min(z, 1.6));
+  z = Math.max(0.15, Math.min(z, 3));   // 화면 너비에 비례해서 전체 크기를 줄이거나 키움 (배치는 그대로)
   B.inner.style.zoom = z;
   B.cur = cur; B.z = z; B.auto = auto;
   // 처음 자동 정렬한 배치나 새로 생긴 상자 자리도 계정에 저장해서 다음에 열 때 그대로
@@ -361,6 +361,13 @@ function widgetBody(it, ctx) {
     h('div', { class: 'bw-cells' }, cells));
 }
 /* 제출판 이름 카드: 모두 같은 크기로, 상자 크기에 맞게 */
+/* 다가오는 일정: 상자 크기에 맞춰 글씨 크기 줄이기 (잘리지 않게) */
+function fitEvents(el) {
+  const box = el.querySelector('.bw-events'); if (!box) return;
+  let k = 1; el.style.setProperty('--evk', 1);
+  if (!el.style.height) return;
+  for (let i = 0; i < 14 && el.scrollHeight > el.clientHeight + 1 && k > 0.45; i++) { k -= 0.05; el.style.setProperty('--evk', k.toFixed(2)); }
+}
 function fitSub(el, hasH) {
   const grid = el.querySelector('.bw-cells'); if (!grid) return;
   const n = grid.children.length; if (!n) return;
@@ -478,7 +485,7 @@ function resizeDrag(ev, el, it) {
     p = { ...p0, w };
     if (it.type !== 'image') { p.h = Math.max(40, h0 + (e.clientY - sy) / z); el.style.height = p.h + 'px'; }
     el.style.width = w + 'px';
-    if (it.type === 'widget') fitSub(el, !!p.h);
+    if (it.type === "widget") { fitSub(el, !!p.h); fitEvents(el); }
   };
   const up = () => { ev.target.removeEventListener('pointermove', mv); ev.target.removeEventListener('pointerup', up); el.classList.remove('dragging'); if (it.type === 'image') it.w = p.w; L[it.id] = p; save(); place(); };
   ev.target.addEventListener('pointermove', mv); ev.target.addEventListener('pointerup', up);
@@ -555,7 +562,7 @@ function groupResize(ev) {
       el.style.left = box.x + (p.x - box.x) * k + 'px'; el.style.top = box.y + (p.y - box.y) * k + 'px'; el.style.width = p.w * k + 'px';
       if (it.type !== 'image') el.style.height = h0 * k + 'px';
       if (body) { body.style.fontSize = f0 * k + 'px'; inner.forEach(([n, v]) => { if (v) n.style.fontSize = v * k + 'px'; }); }
-      if (it.type === 'widget') fitSub(el, true);
+      if (it.type === "widget") { fitSub(el, true); fitEvents(el); }
     });
     updateGbox();
   };
@@ -817,7 +824,7 @@ function settings(startTab) {
         B.index.boards.length > 1 ? h('button', { class: 'sm danger', onclick: () => { ov.remove(); removeBoard(); } }, '이 보드 삭제') : null),
       h('div', { class: 'opt-title' }, '불러올 내용'),
       h('label', { class: 'opt' }, h('input', { type: 'checkbox', checked: c.showSubmit, onchange: (e) => { c.showSubmit = e.target.checked; draw(); } }), h('span', null, '제출확인판')),
-      c.showSubmit ? h('div', { class: 'bd-sublist' }, boards.length ? boards.map((b) => h('label', { class: 'opt sm' }, h('input', { type: 'checkbox', checked: c.submitIds.includes(b.id), onchange: (e) => { c.submitIds = e.target.checked ? [...c.submitIds, b.id] : c.submitIds.filter((x) => x !== b.id); } }), h('span', null, b.title || '제목 없는 제출판'))) : h('div', { class: 'muted' }, '제출판이 없어요.')) : null,
+      c.showSubmit ? h('div', { class: 'bd-sublist' }, boards.length ? boards.map((b) => h('label', { class: 'opt sm' }, h('input', { type: 'checkbox', checked: c.submitIds.includes(b.id), onchange: (e) => { c.submitIds = e.target.checked ? [...c.submitIds, b.id] : c.submitIds.filter((x) => x !== b.id); } }), h('span', null, b.title || '제목 없는 제출판'))) : h('div', { class: 'muted' }, '제출판이 없어요.')) : '',
       h('label', { class: 'opt' }, h('input', { type: 'checkbox', checked: c.showEvents, onchange: (e) => { c.showEvents = e.target.checked; } }), h('span', null, '다가오는 일정 (오늘부터 1주일, 공지는 날짜 전까지 항상)')));
   };
   draw();

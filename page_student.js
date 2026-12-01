@@ -631,6 +631,7 @@ function loadQR() {
   if (!qrLib) qrLib = new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js'; sc.onload = () => (window.qrcode ? res(window.qrcode) : rej(new Error('QR'))); sc.onerror = () => { qrLib = null; rej(new Error('QR')); }; document.head.append(sc); });
   return qrLib;
 }
+APP.qrCanvas = (u, n) => qrCanvas(u, n);
 function qrCanvas(url, size) {
   const cv = h('canvas', { class: 'qr-cv', width: size, height: size });
   loadQR().then((qrcode) => {

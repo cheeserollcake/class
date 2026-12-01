@@ -70,7 +70,8 @@ const TABS = [
   { id: 'contest', name: '대회 관리' },
   { id: 'draw', name: '뽑기' },
   { id: 'submit', name: '제출확인' },
-  { id: 'board', name: '학급보드판' }
+  { id: 'board', name: '학급보드판' },
+  { id: 'links', name: '바로가기' }
 ];
 
 /* ---------- 데이터 관리: 지울 수 있는 항목 ---------- */
@@ -83,7 +84,8 @@ const CLEAR_ITEMS = [
   ['seat', '자리 관리 - 저장된 자리', '저장해 둔 자리 배치 전체'],
   ['role', '역할 관리 - 저장된 역할', '저장한 역할표 전체'],
   ['roleForm', '역할 관리 - 역할 양식', '올려 둔 양식(PDF·사진) 파일과 칸 설정'],
-  ['manito', '뽑기 - 마니또 내역', '저장한 마니또 기록 전체']
+  ['manito', '뽑기 - 마니또 내역', '저장한 마니또 기록 전체'],
+  ['links', '바로가기', '저장한 바로가기 카드·섹션 전체']
 ];
 function clearPlan(t) {
   const prefixes = [];
@@ -94,6 +96,7 @@ function clearPlan(t) {
   if (t.has('role')) prefixes.push('role:set:');
   if (t.has('roleForm')) prefixes.push('role:form:');
   if (t.has('manito')) prefixes.push('draw:manito');
+  if (t.has('links')) prefixes.push('links:');
   return { prefixes, files: t.has('roleForm'), gradeCfg: t.has('perf') || t.has('evals') ? { perf: t.has('perf'), evals: t.has('evals') } : null };
 }
 
@@ -479,6 +482,11 @@ async function collectBackup(sel) {
       hist.slice().sort((a, b) => (a.created || 0) - (b.created || 0)).forEach((m) => Object.entries(m.pairs || {}).sort((a, b) => a[0] - b[0]).forEach(([g, t]) => rows.push([m.name, m.date || '', Number(g), nmOf(g, m.names), nmOf(t, m.names)])));
       out.push({ name: '마니또 내역', rows });
     }
+  }
+  if (sel.has('links')) {
+    const L = (await kv1('links:main')) || { items: [] }, rows = [['구분', '섹션', '제목', '링크', '비고']]; let sec = '';
+    (L.items || []).forEach((x) => { if (x.type === 'section') sec = x.title; else rows.push(['바로가기', sec, x.title, x.url, x.note || '']); });
+    out.push({ name: '바로가기', rows });
   }
   return out.filter((x) => x.rows.length > 1);
 }
