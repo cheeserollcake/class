@@ -411,7 +411,13 @@ function itemEl(it, ctx) {
     const grip = h('div', { class: 'bi-grip', title: '끌어서 옮기기' }, '⠿');
     const tools = h('div', { class: 'bi-tools' },
       it.type === 'image' ? [h('button', { title: '링크 걸기', onclick: () => editLink(it) }, '🔗'), h('button', { title: '작게', onclick: () => resize(it, el, 0.85) }, '−'), h('button', { title: '크게', onclick: () => resize(it, el, 1.18) }, '+')] : null,
-      it.type === 'widget' ? null : h('button', { title: '삭제', onclick: async () => { if (it.type === 'text' && (it.html || '').trim() && !await uiConfirm('이 글상자를 지울까요?')) return; removeItem(it); } }, '✕'));
+      it.type === 'widget' ? h('button', { title: '보드에서 빼기', onclick: async () => {
+        const ev = it.id === 'w-events', sid = ev ? null : it.id.replace(/^w-sub-/, '');
+        if (!await uiConfirm(ev ? '다가오는 일정 상자를 보드에서 뺄까요?\n일정 내용은 지워지지 않고, 설정에서 다시 불러올 수 있어요.' : '이 제출확인판을 보드에서 뺄까요?\n제출확인판 자체는 지워지지 않고, 설정에서 다시 불러올 수 있어요.')) return;
+        pushUndo(); const c = B.data.cfg;
+        if (ev) c.showEvents = false; else { c.submitIds = (c.submitIds || []).filter((x) => x !== sid); if (!c.submitIds.length) c.showSubmit = false; }
+        syncWidgets(); Object.values(B.data.layouts).forEach((L) => { delete L[it.id]; }); save(); render();
+      } }, '✕') : h('button', { title: '삭제', onclick: async () => { if (it.type === 'text' && (it.html || '').trim() && !await uiConfirm('이 글상자를 지울까요?')) return; removeItem(it); } }, '✕'));
     const rz = h('div', { class: 'bi-resize', title: '끌어서 크기 바꾸기' });
     el.append(grip, tools, rz);
     grip.addEventListener('pointerdown', (ev) => {
@@ -570,12 +576,12 @@ function groupResize(ev) {
 }
 function pushUndo() {
   if (!B.data) return;
-  B.hist = B.hist || []; B.hist.push(JSON.stringify({ items: B.data.items, layouts: B.data.layouts }));
+  B.hist = B.hist || []; B.hist.push(JSON.stringify({ items: B.data.items, layouts: B.data.layouts, cfg: B.data.cfg }));
   if (B.hist.length > 40) B.hist.shift();
 }
 function undo() {
   if (!B.hist || !B.hist.length) return toast('되돌릴 작업이 없어요');
-  const o = JSON.parse(B.hist.pop()); B.data.items = o.items; B.data.layouts = o.layouts; save(); render();
+  const o = JSON.parse(B.hist.pop()); B.data.items = o.items; B.data.layouts = o.layouts; if (o.cfg) B.data.cfg = o.cfg; save(); render();
 }
 /* 보드에서 복사·잘라내기 하면 컴퓨터 클립보드에도 "보드 상자" 표시를 남김
    → 예전에 다른 곳에서 복사해 둔 이미지가 대신 붙는 일을 막음 */
