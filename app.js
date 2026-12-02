@@ -1027,17 +1027,51 @@ function subSettings() {
 document.addEventListener('fullscreenchange', () => setTimeout(() => relayoutSub && relayoutSub(), 60));
 
 /* ---------- 다른 파일(page_*.js)에서 쓰는 공통 도구 ---------- */
+/* 저장 칸 하나(시트 한 칸)는 약 4만 자까지만 들어가요.
+   그보다 긴 내용(평어 모음 등)은 여러 칸(key::p0, key::p1 …)에 나눠 저장하고, 원래 칸에는 "몇 조각인지"만 적어 둠 */
+const PART = 40000, PMARK = '\u0001PARTS:';
+const partKey = (k, i) => k + '::p' + i;
+const isPartKey = (k) => /::p\d+$/.test(k);
+const partCnt = {};   // 이번에 알게 된 조각 수 (줄어들면 남은 조각 지우기용)
 async function kvGet(keys) {
   const j = await api('kvGet', { keys });
-  const o = {}; keys.forEach((k) => { o[k] = j.values[k] == null ? null : JSON.parse(j.values[k]); }); return o;
+  const raw = {}; keys.forEach((k) => { raw[k] = j.values[k]; });
+  const need = [];
+  keys.forEach((k) => { const v = raw[k]; if (typeof v === 'string' && v.indexOf(PMARK) === 0) { const n = Number(v.slice(PMARK.length)) || 0; partCnt[k] = n; for (let i = 0; i < n; i++) need.push(partKey(k, i)); } else if (v != null) partCnt[k] = 0; });
+  if (need.length) {
+    const pj = await api('kvGet', { keys: need });
+    keys.forEach((k) => { const v = raw[k]; if (typeof v === 'string' && v.indexOf(PMARK) === 0) { const n = partCnt[k]; let s = ''; for (let i = 0; i < n; i++) s += pj.values[partKey(k, i)] || ''; raw[k] = s; } });
+  }
+  const o = {}; keys.forEach((k) => { try { o[k] = raw[k] == null || raw[k] === '' ? null : JSON.parse(raw[k]); } catch (e) { o[k] = null; } }); return o;
+}
+async function kvSet(key, obj) {
+  const s = typeof obj === 'string' ? obj : JSON.stringify(obj);
+  const old = partCnt[key] || 0;
+  if (s.length <= PART) {
+    await api('kvSet', { key, value: s });
+  } else {
+    const n = Math.ceil(s.length / PART);
+    for (let i = 0; i < n; i++) await api('kvSet', { key: partKey(key, i), value: s.slice(i * PART, (i + 1) * PART) });
+    await api('kvSet', { key, value: PMARK + n });   // 조각을 다 쓴 뒤에 목차를 바꿈 (중간에 끊겨도 예전 내용은 그대로)
+    partCnt[key] = n;
+    for (let i = n; i < old; i++) await api('kvDel', { key: partKey(key, i) }).catch(() => {});
+    return { ok: true };
+  }
+  partCnt[key] = 0;
+  for (let i = 0; i < old; i++) await api('kvDel', { key: partKey(key, i) }).catch(() => {});
+  return { ok: true };
+}
+async function kvDel(key) {
+  const r = await api('kvDel', { key });
+  for (let i = 0; i < (partCnt[key] || 0); i++) await api('kvDel', { key: partKey(key, i) }).catch(() => {});
+  partCnt[key] = 0; return r;
 }
 const APP = window.APP = {
   S, h, $, api, toast, errMsg, clone, byNum, ERR, gcls, DEMO,
   pages: {}, onLock: [], onClear: [], clearPlan, subDisplayName: (st) => subDisplayName(st), byNum, queueBoardSave: (b) => queueBoardSave(b),
   renderPage: () => renderPage(), pageTool: (el) => pageTool(el), takeWidthBtn: () => takeWidthBtn(),
-  kvGet, kvSet: (key, obj) => api('kvSet', { key, value: JSON.stringify(obj) }),
-  kvList: async (prefix) => (await api('kvList', { prefix })).keys,
-  kvDel: (key) => api('kvDel', { key }),
+  kvGet, kvSet, kvDel,
+  kvList: async (prefix) => (await api('kvList', { prefix })).keys.filter((x) => !isPartKey(x.key)),
   today: () => new Date().toLocaleDateString('sv-SE'),
   roster: () => S.roster.slice().sort(byNum),
   loading: (t) => h('div', { class: 'placeholder' }, t || '불러오는 중…')

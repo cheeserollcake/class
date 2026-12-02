@@ -41,7 +41,7 @@ function save() {
   const id = B.index.cur, data = B.data;
   savePend = async () => {
     savePend = null;
-    try { await APP.api('kvSet', { key: keyOf(id), value: JSON.stringify(data) }); }
+    try { await APP.kvSet(keyOf(id), data); }
     catch (e) { toast(e.message === 'TOOBIG' ? '학급보드판 내용이 너무 많아요. 글상자를 조금 지워 주세요.' : errMsg(e), true); }
   };
   saveT = setTimeout(() => savePend && savePend(), 700);
@@ -50,8 +50,8 @@ function save() {
 const flushSave = () => { if (savePend) { clearTimeout(saveT); savePend(); } };
 window.addEventListener('pagehide', flushSave);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
-const saveIndex = () => APP.api('kvSet', { key: 'board:index', value: JSON.stringify(B.index) }).catch((e) => toast(errMsg(e), true));
-async function flush() { if (saveT) { clearTimeout(saveT); saveT = null; try { await APP.api('kvSet', { key: keyOf(B.index.cur), value: JSON.stringify(B.data) }); } catch (e) { /* 다음에 */ } } }
+const saveIndex = () => APP.kvSet('board:index', B.index).catch((e) => toast(errMsg(e), true));
+async function flush() { if (saveT) { clearTimeout(saveT); saveT = null; try { await APP.kvSet(keyOf(B.index.cur), B.data); } catch (e) { /* 다음에 */ } } }
 async function switchTo(id) {
   await flush();
   B.index.cur = id; saveIndex(); B.focus = null;
@@ -72,7 +72,7 @@ async function removeBoard() {
   if (!await uiConfirm(`"${cur.name}" 보드를 지울까요? 안의 글상자·이미지도 모두 지워져요.`)) return;
   clearTimeout(saveT); saveT = null;
   B.data.items.filter((it) => it.type === 'image' && it.fileId).forEach((it) => APP.api('delFile', { fileId: it.fileId }).catch(() => {}));
-  try { await APP.api('kvDel', { key: keyOf(cur.id) }); } catch (e) { /* 이미 없음 */ }
+  try { await APP.kvDel(keyOf(cur.id)); } catch (e) { /* 이미 없음 */ }
   B.index.boards = B.index.boards.filter((b) => b !== cur); delete B.cache[cur.id];
   await switchTo(B.index.boards[0].id);
 }
