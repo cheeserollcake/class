@@ -379,6 +379,8 @@ function fitSub(el, hasH) {
   }
   if (!best) { const f = 13, cw = f * (L + 0.8) + 4, c = Math.max(1, Math.floor((W + gap) / (cw + gap))); best = { c, ch: 28, f }; }
   grid.style.gridTemplateColumns = `repeat(${best.c}, 1fr)`; grid.style.gridAutoRows = Math.max(18, Math.floor(best.ch)) + 'px'; grid.style.fontSize = Math.max(10, Math.floor(best.f)) + 'px';
+  // 이름 글씨는 칸 크기에 맞춰 CSS가 정함 (휴대폰 축소 보기에서도 칸을 넘지 않게)
+  grid.style.setProperty('--nmL', String(L + 0.6)); grid.classList.add('fitc');
 }
 function itemEl(it, ctx) {
   const locked = B.data.locked;

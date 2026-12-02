@@ -153,9 +153,10 @@ const soundBox = () => h('label', { class: 'row', style: 'gap:6px;cursor:pointer
 APP._draw = { makeTeams: (...a) => makeTeams(...a), makeManito: (...a) => makeManito(...a) };   // 시험용
 APP.pages.draw = () => {
   const wrap = h('div'), body = h('div'), tabs = h('div', { class: 'tabs' });
-  const gear = h('button', { class: 'tabs-gear', title: '조건 설정 (비밀번호 필요)', onclick: async () => {
+  const gear = h('button', { class: 'tabs-gear', title: '조건 설정', onclick: async () => {
     if (!D.cfg) return;
-    const ask = APP.pwAsk; if (ask && !(await ask('조건 설정', '선생님 비밀번호를 넣어 주세요.'))) return;
+    // 마니또 조건만 비밀번호 (뽑기·팀 구성은 바로 열림, 팀 구성의 기피 설정은 창 안의 하트를 눌러 비밀번호)
+    const ask = APP.pwAsk; if (D.sub === 'mani' && ask && !(await ask('마니또 조건', '선생님 비밀번호를 넣어 주세요.'))) return;
     openCfg(draw);
   } }, '설정');
   const drawTabs = () => tabs.replaceChildren(...[['pick', '뽑기'], ['team', '팀 구성'], ['mani', '마니또']].map(([id, n]) =>
@@ -214,7 +215,7 @@ function teamCfg(rd) {
         h('span', { class: 'muted' }, `${N}명 · 팀당 ${Math.floor(per) === Math.ceil(per) ? per : `${Math.floor(per)}~${Math.ceil(per)}`}명`))),
     h('div', { class: 'field' }, h('label', null, '성별'), radios('tm', Tm.mode, [['none', '성별 고려 안 함'], ['equal', '성비 동등하게'], ['sep', '남녀 따로']], (v) => { Tm.mode = v; rd(); }),
       h('div', { class: 'muted', style: 'margin-top:4px' }, { none: '성별과 상관없이 섞어요.', equal: '모든 팀의 남녀 수가 최대한 비슷하도록 나눠요.', sep: '남자끼리, 여자끼리 팀을 만들어요. (팀 수는 남녀 인원 비율대로 나눠요)' }[Tm.mode])),
-    avoidEditor('teamAvoid', rd, '같은 팀에 넣지 않을 두 학생을 정해요. 가장 먼저 지키지만, 다른 조건과 함께 도저히 안 되면 일부는 무시될 수 있어요.'),
+    D.avoidOpen ? avoidEditor('teamAvoid', rd, '같은 팀에 넣지 않을 두 학생을 정해요. 가장 먼저 지키지만, 다른 조건과 함께 도저히 안 되면 일부는 무시될 수 있어요.') : null,
     absentEditor(rd)];
 }
 function maniCfg(rd) {
@@ -229,11 +230,18 @@ function maniCfg(rd) {
 function openCfg(redraw) {
   const title = { pick: '뽑기 조건', team: '팀 구성 조건', mani: '마니또 조건' }[D.sub];
   const body = h('div', { class: 'draw-cfg' });
-  const rd = () => body.replaceChildren(...(D.sub === 'pick' ? pickCfg(rd) : D.sub === 'team' ? teamCfg(rd) : maniCfg(rd)), h('div', { class: 'field' }, soundBox()));
+  D.avoidOpen = false;   // 창을 열 때마다 기피 설정은 다시 숨김
+  const rd = () => body.replaceChildren(...(D.sub === 'pick' ? pickCfg(rd) : D.sub === 'team' ? teamCfg(rd) : maniCfg(rd)).filter(Boolean), h('div', { class: 'field' }, soundBox()));
+  // 팀 구성: 제목 옆 하트 → 비밀번호 → 기피 설정 보이기
+  const heart = D.sub === 'team' ? h('button', { class: 'heart-btn has-ic ic-only', 'data-noic': '1', title: '기피 설정 (비밀번호 필요)', onclick: async () => {
+    if (D.avoidOpen) { D.avoidOpen = false; heart.classList.remove('on'); return rd(); }
+    const ask = APP.pwAsk; if (ask && !(await ask('기피 설정', '선생님 비밀번호를 넣어 주세요.'))) return;
+    D.avoidOpen = true; heart.classList.add('on'); rd();
+  } }, APP.icon('heart'), '기피 설정') : null;
   const close = () => { ov.remove(); document.removeEventListener('keydown', esc); redraw(); };
   const esc = (e) => { if (e.key === 'Escape') close(); };
   const ov = h('div', { class: 'overlay' }, h('div', { class: 'modal draw-modal' },
-    h('div', { class: 'row', style: 'justify-content:space-between;margin-bottom:12px' }, h('h3', { style: 'margin:0' }, title), h('button', { class: 'primary', onclick: close }, '확인')), body));
+    h('div', { class: 'row', style: 'justify-content:space-between;margin-bottom:12px' }, h('div', { class: 'row', style: 'gap:6px;align-items:center' }, h('h3', { style: 'margin:0' }, title), heart), h('button', { class: 'primary', onclick: close }, '확인')), body));
   ov.addEventListener('pointerdown', (e) => { if (e.target === ov) close(); });
   document.addEventListener('keydown', esc);
   rd(); document.body.append(ov);

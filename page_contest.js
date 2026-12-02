@@ -115,6 +115,51 @@ function migrate(o) {
   }
   return c;
 }
+/* ---------- 다른 사이트(체육 워크스페이스 onion-pe) 대회 가져오기 ----------
+   내보낸 JSON의 tournaments.leagues[]: 참가자 이름, 경기(home/away, 점수, 상태), 승점, 경기장 수 */
+function fromPe(L) {
+  const R = roster(), bare = (n) => String(n || '').replace(/^\s*\([^)]*\)\s*/, '').trim();
+  const names = (L.teams || []).map((t) => (typeof t === 'string' ? t : (t && t.name) || ''));
+  const miss = [];
+  const entrants = names.map((full, i) => {
+    const nm = bare(full), unit = L.scope === 'team' ? 'team' : L.scope === 'class' ? 'class' : 'individual';
+    if (unit === 'individual') {
+      const s = R.find((x) => x.name === nm);
+      if (!s) { miss.push(nm); return { id: 'x' + i, name: nm, members: [] }; }
+      return { id: 'e' + s.num, name: s.name, sub: s.num + '번', members: [s.num] };
+    }
+    const mem = ((L.members && L.members[full]) || []).map((sid) => { const st = (L._students || []).find((x) => x.id === sid); const s = st && R.find((x) => x.name === st.name); return s ? s.num : null; }).filter((x) => x != null);
+    return { id: 't' + i, name: nm || full, members: mem };
+  });
+  const idx = new Map(names.map((n, i) => [n, i]));
+  const matches = [], res = {}, live = {};
+  (L.matches || []).forEach((m) => {
+    const a = idx.get(m.home), b = idx.get(m.away); if (a == null || b == null) return;
+    const k = 'm' + matches.length; matches.push({ a, b, r: Math.max(0, (Number(m.round) || 1) - 1) });
+    const sa = m.homeScore, sb = m.awayScore;
+    if ((m.status === 'approved' || m.status === 'submitted') && sa != null && sb != null) res[k] = { sa: Number(sa), sb: Number(sb), w: Number(sa) > Number(sb) ? 'a' : Number(sb) > Number(sa) ? 'b' : 'd' };
+  });
+  const out = {}; (L.absent || []).forEach((n) => { const i = idx.get(typeof n === 'string' ? n : n && n.name); if (i != null) out[i] = true; });
+  const pt = L.points || {};
+  const c = { id: uid(), name: String(L.name || '가져온 대회').slice(0, 30), icon: sportIcon(L.name), format: 'league', unit: L.scope === 'team' ? 'team' : L.scope === 'class' ? 'class' : 'individual',
+    created: Number(L.createdAt) || Date.now(), legs: L.roundRobinType === 'double' ? 2 : 1, pts: { w: pt.win ?? 3, d: pt.draw ?? 1, l: pt.loss ?? 0 }, draw: true, tie: 'diff', third: false,
+    scoring: L.recordScores === false ? 'wdl' : 'score', target: null, sets: 3, courts: Math.max(1, Number(L.courtCount) || 1), entrants, matches, res, out, big: {}, live, manualOrder: true };
+  return { c, miss };
+}
+async function importPe(file, onAdd) {
+  let j; try { j = JSON.parse(await file.text()); } catch (e) { return uiAlert('파일을 읽지 못했어요. 체육 워크스페이스에서 내보낸 JSON 파일인지 확인해 주세요.'); }
+  const T = (j && j.tournaments) || {}, studs = (j.roster && j.roster.students) || [];
+  const leagues = (T.leagues || []).map((L) => ({ ...L, _students: studs }));
+  const others = Object.entries(T).filter(([k, v]) => k !== 'leagues' && Array.isArray(v) && v.length).reduce((n, [, v]) => n + v.length, 0);
+  if (!leagues.length) return uiAlert(others ? '이 파일의 대회는 토너먼트라서 아직 가져올 수 없어요. 파일을 보내 주시면 맞춰 드릴게요.' : '파일에 대회 기록이 없어요.');
+  for (const L of leagues) {
+    const { c, miss } = fromPe(L), done = Object.keys(c.res).length;
+    const ok = await uiConfirm(`대회 가져오기\n"${c.name}" (리그 · 참가 ${c.entrants.length}${c.unit === 'individual' ? '명' : '팀'})\n경기 ${c.matches.length}개 중 끝난 경기 ${done}개를 그대로 가져와요. 남은 경기는 같은 순서로 이어서 할 수 있어요.`
+      + (miss.length ? `\n\n명렬표에서 찾지 못한 이름 ${miss.length}명: ${miss.slice(0, 8).join(', ')}${miss.length > 8 ? ' …' : ''}\n(이름은 그대로 가져오지만 학생과 연결되지는 않아요)` : ''), { ok: '가져오기' });
+    if (ok) await onAdd(c);
+  }
+  if (others) toast('토너먼트 대회는 아직 가져오지 않았어요', true);
+}
 let saveT = null, saveIdxT = null;
 function save(c) {
   C.cache[c.id] = c;
@@ -802,13 +847,20 @@ APP.pages.contest = () => {
     const live = C.index.list.filter((x) => !x.archived), kept = C.index.list.length - live.length;
     if (!live.some((x) => x.id === C.cur)) C.cur = (live[live.length - 1] || {}).id || null;
     if (C.index.cur !== C.cur) { C.index.cur = C.cur; saveIndex(); }
-    const create = () => wizard(async (c) => {
+    const addContest = async (c, msg) => {
       const p = progress(c); C.cache[c.id] = c;
       C.index.list.push({ id: c.id, name: c.name, icon: c.icon, format: c.format, unit: c.unit, created: c.created, done: p.done, total: p.total });
       C.cur = C.index.cur = c.id;
-      try { await APP.kvSet(keyOf(c.id), pack(c)); await APP.kvSet('contest:index', C.index); toast('대회를 만들었어요'); } catch (e) { toast(errMsg(e), true); }
+      try { await APP.kvSet(keyOf(c.id), pack(c)); await APP.kvSet('contest:index', C.index); toast(msg || '대회를 만들었어요'); } catch (e) { toast(errMsg(e), true); }
       redraw();
-    });
+    };
+    const create = () => wizard((c) => addContest(c));
+    // 예전 사이트 대회 한 번만 자동으로 넣기 (seed_contest.js)
+    if (window.PE_SEED && roster().length && !C.seeding && !(C.index.seeded || []).includes(window.PE_SEED.id)) {
+      C.seeding = true; const { c } = fromPe(window.PE_SEED.league);
+      C.index.seeded = [...(C.index.seeded || []), window.PE_SEED.id];
+      await addContest(c, `예전 사이트의 "${c.name}" 대회를 옮겨 왔어요`); C.seeding = false; return;
+    }
     const top = h('div', { class: 'cz-top' },
       h('div', { class: 'cz-chips-top' }, live.map((x) => { const pct = x.total ? Math.round(x.done / x.total * 100) : 0;
         return h('button', { type: 'button', class: 'cz-cchip' + (x.id === C.cur ? ' on' : ''), onclick: () => { C.cur = x.id; redraw(); } },

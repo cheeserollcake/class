@@ -1135,3 +1135,12 @@ html, body { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .bd-inner .bi:focus-within, .bd-inner .bi.dragging { z-index: 3500; }
 .bd-inner .bi.sel { z-index: 4000; }
 .bd-evlist .list-item.editing { outline: 2px solid var(--primary); background: #eef4ff; opacity: 1; }
+/* 학급보드판의 제출확인판 이름 칸: 칸 크기 기준으로 글씨 크기 (화면 확대·축소와 상관없이 칸 안에 맞춤) */
+.bw-cells.fitc .bw-cell { container-type: size; min-width: 0; padding: 0; }
+.bw-cells.fitc .bw-cell > span { font-size: min(calc(100cqw / var(--nmL, 3.6)), 56cqh); line-height: 1; white-space: nowrap; }
+.bd-inner, .bd-inner * { -webkit-text-size-adjust: none !important; text-size-adjust: none !important; }
+.heart-btn { background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; color: #9ca3af; }
+.heart-btn:hover { color: #e5484d; }
+.heart-btn.on { color: #e5484d; border-color: #f3b4b6; background: #fff1f2; }
+.heart-btn.on svg path { fill: #e5484d; }
+.draw-modal .draw-cfg { display: block; min-height: 0; }
