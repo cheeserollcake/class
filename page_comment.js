@@ -54,7 +54,7 @@ async function manage() {
     await load([K.subj(s), K.cc(s), K.beh(s)]);
     const tabs = subTabs(CM.sub, [['subj', '교과 평어'], ['cc', '창체 평어'], ['beh', '행발 평어']], (id) => { CM.sub = id; render(); });
     const body = CM.sub === 'subj' ? manageSubj(render) : CM.sub === 'cc' ? manageCC(render) : manageBeh(render);
-    wrap.replaceChildren(tabs, G().semToggle(render), body);
+    wrap.replaceChildren(h('div', { class: 'subrow' }, tabs, G().semToggle(render)), body);   // 하위 메뉴 왼쪽, 학기 오른쪽 (같은 줄)
   };
   status.textContent = '';
   await render();
@@ -93,6 +93,11 @@ function manageSubj(redraw) {
       h('select', { onchange: (e) => { CM.subjF = e.target.value; redraw(); } }, h('option', { value: '' }, '모든 과목'), subs.map((x) => h('option', { value: x.id, selected: x.id === CM.subjF }, x.name || '(이름 없음)'))),
       h('button', { class: 'sm primary', onclick: add }, '+ 평어 추가'), ...bulkButtons('subj', redraw),
       h('button', { class: 'sm', onclick: importBase, title: '기초작업의 과목 × 평가기준 × 평어마다 빈 칸을 만들어요' }, '기초작업에서 불러오기'),
+      bulkDelBtn(() => {
+        const sb = subOf(CM.subjF), hit = (x) => !CM.subjF || x.subId === CM.subjF;
+        return { what: CM.subjF ? `"${(sb && sb.name) || '(이름 없음)'}" 과목` : `${s}학기 모든 과목`, n: list.filter(hit).length, all: !CM.subjF,
+          doDel: () => { CM.kv[key] = list.filter((x) => !hit(x)); saveLater(key, 0); redraw(); } };
+      }),
       h('div', { style: 'flex:1' }), status),
     h('div', { class: 'muted', style: 'margin-bottom:8px' }, `${s}학기 수행평가 기초작업의 과목·평가기준·평어를 골라 문장을 적어요. 같은 칸에 여러 문장을 넣을수록 평어 생성 때 학생마다 다른 문장을 고르기 쉬워요.`),
     shown.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'roster cm-table' },
@@ -129,6 +134,11 @@ function manageCC(redraw) {
     h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin:12px 0 10px' },
       h('select', { onchange: (e) => { CM.ccF = e.target.value; redraw(); } }, h('option', { value: '' }, '모든 과목'), subs.map((n) => h('option', { value: n, selected: n === CM.ccF }, n))),
       h('button', { class: 'sm primary', onclick: () => { const r = { id: uid(), subj: CM.ccF || subs[0], date: APP.today(), text: '' }; d.rows.push(r); CM.focus = r.id; saveLater(key); redraw(); } }, '+ 평어 추가'), ...bulkButtons('cc', redraw),
+      bulkDelBtn(() => {
+        const hit = (x) => !CM.ccF || x.subj === CM.ccF;
+        return { what: CM.ccF ? `"${CM.ccF}" 과목` : `${s}학기 모든 창체 과목`, n: d.rows.filter(hit).length, all: !CM.ccF,
+          doDel: () => { d.rows = d.rows.filter((x) => !hit(x)); saveLater(key, 0); redraw(); } };
+      }),
       h('div', { style: 'flex:1' }), status),
     shown.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'roster cm-table' },
       h('thead', null, h('tr', null, ['과목', '날짜', '내용', ''].map((t) => h('th', null, t)))), h('tbody', null, rows)))
@@ -152,6 +162,12 @@ function manageBeh(redraw) {
     h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin-bottom:10px' },
       h('select', { onchange: (e) => { CM.behF = e.target.value; redraw(); } }, [['', '전체'], ['pos', '긍정만'], ['neg', '부정만'], ['subj', '교과만'], ['act', '행동만']].map(([v, n]) => h('option', { value: v, selected: v === f }, n))),
       h('button', { class: 'sm primary', onclick: () => { const r = { id: uid(), pol: f === 'neg' ? 'neg' : 'pos', kind: f === 'act' ? 'act' : 'subj', text: '' }; list.push(r); CM.focus = r.id; saveLater(key); redraw(); } }, '+ 평어 추가'), ...bulkButtons('beh', redraw),
+      bulkDelBtn(() => {
+        const name = { '': `${s}학기 행발 평어 전체`, pos: '긍정', neg: '부정', subj: '교과', act: '행동' }[f || ''];
+        const hit = (x) => shown.includes(x);
+        return { what: f ? `"${name}"` : name, n: shown.length, all: !f,
+          doDel: () => { CM.kv[key] = list.filter((x) => !hit(x)); saveLater(key, 0); redraw(); } };
+      }),
       h('span', { class: 'muted' }, `교과 긍정 ${cnt((r) => r.kind === 'subj' && r.pol === 'pos')} · 행동 긍정 ${cnt((r) => r.kind === 'act' && r.pol === 'pos')} · 부정 ${cnt((r) => r.pol === 'neg')}`),
       h('div', { style: 'flex:1' }), status),
     h('div', { class: 'muted', style: 'margin-bottom:8px' }, '행동특성 및 종합의견에 쓸 문장이에요. 다른 학생의 이름은 넣지 마세요. (이름이 들어간 문장은 평어 생성에서 빠져요)'),
@@ -160,6 +176,19 @@ function manageBeh(redraw) {
       : h('div', { class: 'placeholder' }, '아직 평어가 없어요. "+ 평어 추가"를 눌러 보세요.'));
 }
 
+/* ---------- 과목(분류)별 일괄 삭제 ---------- */
+// what: 지울 대상 이름(예: "국어" 과목), n: 개수, all: 전체를 지우는지, doDel: 실제로 지우기
+function bulkDelBtn(getInfo) {
+  return h('button', { class: 'sm has-ic', 'data-noic': '1', title: '보고 있는 과목의 평어를 한꺼번에 지워요', onclick: async () => {
+    const { what, n, all, doDel } = getInfo();
+    if (!n) return toast(`${what}에 지울 평어가 없어요`);
+    const ok = all
+      ? await uiTypeConfirm('평어 전체 삭제', `${what}의 평어 ${n}개를 모두 지워요.\n지운 평어는 되돌릴 수 없어요.`, '삭제')
+      : await uiConfirm(`${what} 평어 ${n}개를 모두 지울까요?\n지운 평어는 되돌릴 수 없어요.`, { danger: true, ok: '모두 삭제' });
+    if (!ok) return;
+    doDel(); toast(`평어 ${n}개를 지웠어요`);
+  } }, APP.icon('trash'), ' 일괄 삭제');
+}
 /* ---------- 엑셀 일괄 업로드 / 양식 ---------- */
 const HEAD = { subj: ['과목', '평가기준', '평어', '내용'], cc: ['과목', '날짜', '내용'], beh: ['긍정/부정', '교과/행동', '내용'] };
 const NAME = { subj: '교과 평어', cc: '창체 평어', beh: '행발 평어' };
@@ -172,7 +201,34 @@ function bulkButtons(kind, redraw) {
       redraw();
     } catch (x) { toast(errMsg(x), true); }
   } });
-  return [fileIn, h('button', { class: 'sm', onclick: () => fileIn.click() }, '엑셀 일괄 업로드'), h('button', { class: 'sm ghost', onclick: () => template(kind) }, '업로드 양식 받기')];
+  return [fileIn, h('button', { class: 'sm', onclick: () => fileIn.click() }, '엑셀 일괄 업로드'), h('button', { class: 'sm ghost', onclick: () => template(kind) }, '업로드 양식 받기'), h('button', { class: 'sm', onclick: () => exportCm(kind) }, '입력된 평어 엑셀로 내려받기')];
+}
+/* 입력된 평어를 엑셀로 내려받기 — 지금 고른 과목(분류)만, 업로드 양식과 같은 칸이라 고쳐서 다시 올릴 수 있음 */
+function exportCm(kind) {
+  const s = sem(), labels = GR().cfg.labels, rows = [HEAD[kind]];
+  let tag = '';
+  if (kind === 'subj') {
+    const subs = GR().cfg.perf[s] || [], list = CM.kv[K.subj(s)] || [];
+    const si = (id) => subs.findIndex((x) => x.id === id);
+    const shown = list.filter((r) => r.text && (!CM.subjF || r.subId === CM.subjF));
+    shown.sort((a, b) => { const A = si(a.subId), B = si(b.subId); if (A !== B) return (A < 0 ? 999 : A) - (B < 0 ? 999 : B); const sb = subs[A]; const ia = sb ? sb.items.findIndex((x) => x.id === a.itemId) : 0, ib = sb ? sb.items.findIndex((x) => x.id === b.itemId) : 0; return (ia - ib) || ((a.band || 0) - (b.band || 0)); });
+    shown.forEach((r) => { const sb = subs[si(r.subId)], it = sb && sb.items.find((x) => x.id === r.itemId); rows.push([sb ? sb.name : '(삭제된 과목)', it ? it.name : '(삭제된 평가기준)', labels[r.band || 0] || '', r.text]); });
+    const sb = subs.find((x) => x.id === CM.subjF); tag = sb ? ` ${sb.name}` : '';
+  } else if (kind === 'cc') {
+    const d = CM.kv[K.cc(s)], subs = d.subjects;
+    d.rows.filter((r) => r.text && (!CM.ccF || r.subj === CM.ccF)).sort((a, b) => (subs.indexOf(a.subj) - subs.indexOf(b.subj)) || String(a.date || '9').localeCompare(String(b.date || '9')))
+      .forEach((r) => rows.push([r.subj, r.date || '', r.text]));
+    tag = CM.ccF ? ` ${CM.ccF}` : '';
+  } else {
+    const f = CM.behF, list = CM.kv[K.beh(s)] || [];
+    list.filter((r) => r.text && (!f || (f === 'pos' || f === 'neg' ? r.pol === f : r.kind === f)))
+      .forEach((r) => rows.push([r.pol === 'neg' ? '부정' : '긍정', r.kind === 'act' ? '행동' : '교과', r.text]));
+    tag = f ? ` ${{ pos: '긍정', neg: '부정', subj: '교과', act: '행동' }[f]}` : '';
+  }
+  if (rows.length === 1) return toast('내려받을 평어가 없어요');
+  const sheet = { name: NAME[kind], rows, widths: kind === 'subj' ? [14, 22, 12, 70] : kind === 'cc' ? [14, 14, 70] : [12, 12, 70], lists: [] };
+  APP.xl.saveBlob(APP.xl.buildXlsx([sheet]), `${s}학기 ${NAME[kind]}${tag}.xlsx`);
+  toast(`평어 ${rows.length - 1}개를 내려받았어요. 고쳐서 "엑셀 일괄 업로드"로 다시 올릴 수도 있어요.`);
 }
 function template(kind) {
   const s = sem(), labels = GR().cfg.labels, rows = [HEAD[kind]], sheet = { name: NAME[kind], widths: kind === 'subj' ? [14, 22, 12, 70] : kind === 'cc' ? [14, 14, 70] : [12, 12, 70], lists: [] };
@@ -345,7 +401,7 @@ async function generate() {
       else if (CM.gsub === 'cc') body = await genCCView(render);
       else body = await genBehView(render);
     } catch (e) { body = h('div', { class: 'banner warn' }, errMsg(e)); }
-    wrap.replaceChildren(tabs, G().semToggle(render), body);
+    wrap.replaceChildren(h('div', { class: 'subrow' }, tabs, G().semToggle(render)), body);   // 하위 메뉴 왼쪽, 학기 오른쪽 (같은 줄)
   };
   await render();
   return wrap;
