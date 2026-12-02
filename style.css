@@ -1134,3 +1134,4 @@ html, body { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .bd-inner .bi:hover { z-index: 3000; }
 .bd-inner .bi:focus-within, .bd-inner .bi.dragging { z-index: 3500; }
 .bd-inner .bi.sel { z-index: 4000; }
+.bd-evlist .list-item.editing { outline: 2px solid var(--primary); background: #eef4ff; opacity: 1; }

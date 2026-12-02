@@ -799,25 +799,32 @@ function settings(startTab) {
   const nameIn = h('input', { value: curB ? curB.name : '', style: 'flex:1;margin:0;width:auto', maxlength: 20 });
   const box = h('div');
   let tab = startTab === 'events' ? 'events' : 'basic';
+  let editEv = null;   // 연필을 눌러 고치는 중인 일정
   const draw = () => {
     const boards = APP.S.boards;
-    const dateIn = h('input', { type: 'date', value: ymd(new Date()) }), textIn = h('input', { placeholder: '일정 내용 (예: 현장체험학습)', style: 'flex:1;min-width:160px' });
-    const per = new Set(), notice = { v: false };
+    const E = editEv;
+    const dateIn = h('input', { type: 'date', value: E ? E.date : ymd(new Date()) }), textIn = h('input', { placeholder: '일정 내용 (예: 현장체험학습)', style: 'flex:1;min-width:160px', value: E ? E.text : '' });
+    const per = new Set(E ? E.periods : []), notice = { v: E ? !!E.notice : false };
     const tabs = h('div', { class: 'tabs', style: 'margin-bottom:6px' }, [['basic', '기본 설정'], ['events', `일정 (${evs.length})`]].map(([k, n]) => h('button', { class: 'tab sm' + (tab === k ? ' active' : ''), onclick: () => { tab = k; draw(); } }, n)));
     if (tab === 'events') return box.replaceChildren(tabs,
-      h('div', { class: 'opt-title' }, '일정 추가'),
+      h('div', { class: 'opt-title' }, E ? '일정 고치기' : '일정 추가'),
       h('div', { class: 'bd-evform' },
         h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, dateIn, textIn),
-        h('div', { class: 'row', style: 'gap:4px;flex-wrap:wrap;margin-top:6px' }, PERIODS.map((p) => h('label', { class: 'bd-per' }, h('input', { type: 'checkbox', onchange: (e) => { e.target.checked ? per.add(p) : per.delete(p); } }), `${p}교시`)),
-          h('label', { class: 'bd-per notice' }, h('input', { type: 'checkbox', onchange: (e) => { notice.v = e.target.checked; } }), '📌 공지'),
+        h('div', { class: 'row', style: 'gap:4px;flex-wrap:wrap;margin-top:6px' }, PERIODS.map((p) => h('label', { class: 'bd-per' }, h('input', { type: 'checkbox', checked: per.has(p), onchange: (e) => { e.target.checked ? per.add(p) : per.delete(p); } }), `${p}교시`)),
+          h('label', { class: 'bd-per notice' }, h('input', { type: 'checkbox', checked: notice.v, onchange: (e) => { notice.v = e.target.checked; } }), '📌 공지'),
           h('button', { class: 'sm primary', onclick: () => {
             if (!dateIn.value) return toast('날짜를 고르세요', true); if (!textIn.value.trim()) return toast('일정 내용을 적어 주세요', true);
-            evs.push({ id: uid(), date: dateIn.value, periods: [...per].sort((a, b) => a - b), text: textIn.value.trim().slice(0, 100), notice: notice.v }); draw();
-          } }, '추가'))),
+            const v = { date: dateIn.value, periods: [...per].sort((a, b) => a - b), text: textIn.value.trim().slice(0, 100), notice: notice.v };
+            if (E) Object.assign(E, v); else evs.push({ id: uid(), ...v });
+            editEv = null; draw();
+          } }, E ? '고치기' : '추가'),
+          E ? h('button', { class: 'sm', onclick: () => { editEv = null; draw(); } }, '취소') : null)),
       h('div', { class: 'opt-title' }, `추가된 일정 ${evs.length}개`),
-      h('div', { class: 'bd-evlist' }, evs.length ? evs.slice().sort((a, b) => a.date.localeCompare(b.date)).map((e) => h('div', { class: 'list-item' + (e.date < ymd(new Date()) ? ' past' : '') },
+      h('div', { class: 'bd-evlist' }, evs.length ? evs.slice().sort((a, b) => a.date.localeCompare(b.date)).map((e) => h('div', { class: 'list-item' + (e.date < ymd(new Date()) ? ' past' : '') + (e === E ? ' editing' : '') },
         h('span', null, (e.notice ? '📌 ' : '') + mdw(e.date) + (e.periods.length ? ` · ${e.periods.join(',')}교시` : '') + ' · ' + e.text),
-        h('button', { class: 'sm ghost', onclick: () => { evs.splice(evs.indexOf(e), 1); draw(); } }, '✕'))) : h('div', { class: 'muted' }, '등록한 일정이 없어요.')));
+        h('div', { class: 'row', style: 'gap:2px;flex:none' },
+          h('button', { class: 'sm ghost has-ic ic-only', 'data-noic': '1', title: '이 일정 고치기', onclick: () => { editEv = e; draw(); } }, APP.icon('pencil'), '고치기'),
+          h('button', { class: 'sm ghost', title: '지우기', onclick: () => { if (editEv === e) editEv = null; evs.splice(evs.indexOf(e), 1); draw(); } }, '✕')))) : h('div', { class: 'muted' }, '등록한 일정이 없어요.')));
     box.replaceChildren(tabs,
       h('div', { class: 'opt-title' }, '보드 이름'),
       h('div', { class: 'row', style: 'gap:6px;justify-content:flex-start' }, nameIn,
