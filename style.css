@@ -1130,3 +1130,7 @@ html, body { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .modal.lk-qr { max-width: 420px; text-align: center; }
 .lk-qr canvas { display: block; margin: 10px auto 14px; max-width: 100%; }
 .lk-qr-url { font-size: 12px; word-break: break-all; }
+/* 학급보드판: 고른 상자(와 글을 고치는 상자)는 다른 상자보다 항상 위에 */
+.bd-inner .bi:hover { z-index: 3000; }
+.bd-inner .bi:focus-within, .bd-inner .bi.dragging { z-index: 3500; }
+.bd-inner .bi.sel { z-index: 4000; }
