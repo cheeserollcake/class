@@ -170,6 +170,8 @@ async function recheckQR(it, img) {
   if (q) { it.link = q; save(); render(); toast('이미지 속 QR 코드를 읽어 링크를 걸었어요'); } else save();
 }
 async function readQR(cv) {
+  // 1) 사이트에 들어 있는 해독기 (꾸민 QR·점 모양 QR도 읽음, 인터넷 필요 없음)
+  try { const t = window.QRDecode && window.QRDecode.fromCanvas(cv); if (t) return String(t).trim(); } catch (e) { /* 다음 방법 */ }
   try {
     if ('BarcodeDetector' in window) {
       const f = await window.BarcodeDetector.getSupportedFormats();

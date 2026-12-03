@@ -1144,3 +1144,37 @@ html, body { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .heart-btn.on { color: #e5484d; border-color: #f3b4b6; background: #fff1f2; }
 .heart-btn.on svg path { fill: #e5484d; }
 .draw-modal .draw-cfg { display: block; min-height: 0; }
+/* 팝업 창 글자 2pt(약 13%) 크게: 창 전체를 같은 비율로 키우고, 화면을 넘지 않게 너비·높이는 그만큼 줄여 둠 */
+.overlay > .modal { zoom: 1.13; }
+.overlay > .modal { width: calc(100% / 1.13); }
+.overlay > .modal.xdlg { max-height: calc(88vh / 1.13); }
+.overlay > .modal.cz-dlg { max-height: calc(90vh / 1.13); }
+.overlay > .modal.draw-modal, .overlay > .modal.bd-cfg { max-height: calc(92vh / 1.13); overflow: auto; }
+.overlay > .modal.bd-cfg { width: min(520px, calc(94vw / 1.13)); }
+/* 학급 자리 배치: 고정 자리 | 기피 설정 나란히 */
+.seat-fa { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.seat-fa > .card { margin: 0 0 16px; min-width: 0; }
+.seat-fa select { max-width: 100%; }
+@media (max-width: 560px) { .seat-fa { grid-template-columns: 1fr; } }
+/* 팀 수·팀당 인원: 글자와 숫자 칸을 붙여서, 수동 버튼은 옆에 */
+.cz-sizes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 28px; }
+.cz-sizes .cz-setrow { justify-content: flex-start; gap: 10px; padding: 6px 0; }
+.cz-manual.on { background: var(--primary) !important; color: #fff !important; }
+
+/* ===== 대회: 팀원 이름, 남녀부, 리그 화면 크게·진하게 ===== */
+.cz-mem { display: block; font-size: 12px; font-weight: 500; color: #6b7280; margin-top: 2px; line-height: 1.35; word-break: keep-all; }
+.cz-ma .cz-mem, .rec-a .cz-mem { text-align: right; } .cz-mb .cz-mem, .rec-b .cz-mem { text-align: left; }
+.cz-rk .cz-mem, .rec-rank .cz-mem { font-size: 11.5px; }
+.cz-bl .cz-mem { display: inline; margin-left: 6px; font-size: 11px; }
+.cz-badge.dv-m { background: #dbeafe; color: #1e40af; font-weight: 700; }
+.cz-badge.dv-f { background: #fce7f3; color: #9d174d; font-weight: 700; }
+.cz-mrow { border-color: #d1d5db; }
+.cz-mrow .cz-ma, .cz-mrow .cz-mb { font-size: 20px; font-weight: 800; color: #111827; }
+.cz-mrow .cz-msc { font-size: 22px; font-weight: 800; color: #111827; }
+.cz-mrow .cz-live { font-size: 14px; font-weight: 700; color: #374151; border-color: #9ca3af; }
+.cz-mrow .cz-badge { font-size: 13px; color: #374151; }
+.cz-rank { font-size: 15.5px; } .cz-rank td, .cz-rank th { color: #111827; } .cz-rank .cz-rk { font-weight: 800; font-size: 16px; color: #111827; }
+.rec-ranks { margin: 4px 0 14px; } .rec-ranks.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+@media (max-width: 760px) { .rec-ranks.two { grid-template-columns: 1fr; } }
+.rec-rank { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.rec-rank table.cz-rank { width: 100%; }

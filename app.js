@@ -817,7 +817,8 @@ function seatEditor() {
     grid,
     h('div', { class: 'row', style: 'margin-top:12px' },
       h('span', { class: 'muted' }, '짝·모둠 묶음'), gwIn, h('span', null, '칸 ×'), ghIn, h('span', null, '칸'),
-      preset('개별', 1, 1), preset('짝', 2, 1), preset('4인 모둠', 2, 2), preset('6인 모둠', 3, 2)));
+      preset('개별', 1, 1), preset('짝', 2, 1), preset('4인 모둠', 2, 2), preset('6인 모둠', 3, 2)),
+    h('div', { class: 'banner', style: 'margin-top:12px' }, '※ 여기의 기피 설정을 뽑기에서 불러오고 싶으면 뽑기 → 팀 구성 → 설정 → "팀 구성 조건" 제목줄을 누르세요.'));
 
   const right = h('div', null,
     h('div', { class: 'seat-rt' }, h('div', { class: 'seat-rt-l' },
@@ -834,7 +835,8 @@ function seatEditor() {
         h('span', { class: 'muted' }, `${t.cells.length}자리`),
         h('button', { class: 'sm ghost', onclick: () => { d.teams.splice(ti, 1); rerender(); } }, '✕')))
         : h('div', { class: 'muted' }, '왼쪽에서 "모둠 지정"을 고르고 여러 자리를 누른 뒤 "모둠 만들기"를 눌러 주세요.'))),
-    h('div', { class: 'card' }, h('h3', null, '고정 자리 (학생에게는 보이지 않음)'),
+    h('div', { class: 'seat-fa' },
+    h('div', { class: 'card' }, h('h3', null, '고정 자리'),
       h('div', { class: 'row' }, fixSel, h('button', { class: 'sm', onclick: () => { ui.pick = Number(fixSel.value); rerender(); } }, '자리 고르기')),
       d.fixed.map((f, i) => h('div', { class: 'list-item' }, h('span', null, `${stuName(f.num)} → ${Math.floor(f.idx / d.cols) + 1}행 ${(f.idx % d.cols) + 1}열`),
         h('button', { class: 'sm ghost', onclick: () => { d.fixed.splice(i, 1); rerender(); } }, '✕')))),
@@ -845,7 +847,7 @@ function seatEditor() {
           d.avoid.push({ a: Number(avA.value), b: Number(avB.value), type: avType.value, n: Math.max(1, Number(avN.value) | 0) }); rerender();
         } }, '추가')),
       d.avoid.map((x, i) => h('div', { class: 'list-item' }, h('span', null, `${stuName(x.a)} ↔ ${stuName(x.b)} · ${x.type === 'group' ? '같은 짝·모둠 금지' : x.n + '칸 이내 금지'}`),
-        h('button', { class: 'sm ghost', onclick: () => { d.avoid.splice(i, 1); rerender(); } }, '✕'))))
+        h('button', { class: 'sm ghost', onclick: () => { d.avoid.splice(i, 1); rerender(); } }, '✕')))))
     );
 
   if (!S.roster.length) return h('div', { class: 'card placeholder' }, '먼저 "학생 명렬표"를 입력해 주세요.');
@@ -1069,7 +1071,7 @@ async function kvDel(key) {
 const APP = window.APP = {
   S, h, $, api, toast, errMsg, clone, byNum, ERR, gcls, DEMO,
   pages: {}, onLock: [], onClear: [], clearPlan, subDisplayName: (st) => subDisplayName(st), byNum, queueBoardSave: (b) => queueBoardSave(b),
-  renderPage: () => renderPage(), pageTool: (el) => pageTool(el), takeWidthBtn: () => takeWidthBtn(),
+  renderPage: () => renderPage(), go: (id) => go(id), pageTool: (el) => pageTool(el), takeWidthBtn: () => takeWidthBtn(),
   kvGet, kvSet, kvDel,
   kvList: async (prefix) => (await api('kvList', { prefix })).keys.filter((x) => !isPartKey(x.key)),
   today: () => new Date().toLocaleDateString('sv-SE'),

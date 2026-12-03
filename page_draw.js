@@ -231,17 +231,21 @@ function openCfg(redraw) {
   const title = { pick: '뽑기 조건', team: '팀 구성 조건', mani: '마니또 조건' }[D.sub];
   const body = h('div', { class: 'draw-cfg' });
   D.avoidOpen = false;   // 창을 열 때마다 기피 설정은 다시 숨김
-  const rd = () => body.replaceChildren(...(D.sub === 'pick' ? pickCfg(rd) : D.sub === 'team' ? teamCfg(rd) : maniCfg(rd)).filter(Boolean), h('div', { class: 'field' }, soundBox()));
-  // 팀 구성: 제목 옆 하트 → 비밀번호 → 기피 설정 보이기
-  const heart = D.sub === 'team' ? h('button', { class: 'heart-btn has-ic ic-only', 'data-noic': '1', title: '기피 설정 (비밀번호 필요)', onclick: async () => {
-    if (D.avoidOpen) { D.avoidOpen = false; heart.classList.remove('on'); return rd(); }
-    const ask = APP.pwAsk; if (ask && !(await ask('기피 설정', '선생님 비밀번호를 넣어 주세요.'))) return;
-    D.avoidOpen = true; heart.classList.add('on'); rd();
-  } }, APP.icon('heart'), '기피 설정') : null;
+  const rd = () => { drawTtl(); body.replaceChildren(...(D.sub === 'pick' ? pickCfg(rd) : D.sub === 'team' ? teamCfg(rd) : maniCfg(rd)).filter(Boolean), h('div', { class: 'field' }, soundBox())); };
+  // 팀 구성: 제목줄을 누르면 비밀번호 → 기피 설정 보이기 (겉보기에는 아무 표시 없음)
+  //  기피 설정이 들어 있으면 제목 글자 사이를 한 칸씩 더 띄워서 선생님만 알아볼 수 있게
+  const ttl = h('h3', { class: 'dm-title', style: 'margin:0;white-space:pre' });
+  const drawTtl = () => { ttl.textContent = D.sub === 'team' && (D.cfg.teamAvoid || []).length ? '팀  구성  조건' : title; };
+  drawTtl();
+  if (D.sub === 'team') ttl.addEventListener('click', async () => {
+    if (D.avoidOpen) { D.avoidOpen = false; return rd(); }
+    const ask = APP.pwAsk; if (ask && !(await ask('비밀번호', '선생님 비밀번호를 넣어 주세요.'))) return;
+    D.avoidOpen = true; rd();
+  });
   const close = () => { ov.remove(); document.removeEventListener('keydown', esc); redraw(); };
   const esc = (e) => { if (e.key === 'Escape') close(); };
   const ov = h('div', { class: 'overlay' }, h('div', { class: 'modal draw-modal' },
-    h('div', { class: 'row', style: 'justify-content:space-between;margin-bottom:12px' }, h('div', { class: 'row', style: 'gap:6px;align-items:center' }, h('h3', { style: 'margin:0' }, title), heart), h('button', { class: 'primary', onclick: close }, '확인')), body));
+    h('div', { class: 'row', style: 'justify-content:space-between;margin-bottom:12px' }, ttl, h('button', { class: 'primary', onclick: close }, '확인')), body));
   ov.addEventListener('pointerdown', (e) => { if (e.target === ov) close(); });
   document.addEventListener('keydown', esc);
   rd(); document.body.append(ov);
