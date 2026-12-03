@@ -679,7 +679,7 @@ function compView(c, redraw) {
         h('span', { class: 'cz-badge' }, SCORING.find((x) => x[0] === c.scoring)[1] + (c.target ? ` · ${c.target}점` : c.scoring === 'sets' ? ` · ${c.sets}세트` : '')),
         isL ? h('span', { class: 'cz-badge' }, `승점 ${c.pts.w}${c.draw ? '·' + c.pts.d : ''}·${c.pts.l}`) : null, h('span', { class: 'cz-badge' }, `경기장 ${c.courts}`),
         h('button', { class: 'sm primary', title: '비밀번호를 넣으면 경기 기록만 할 수 있는 화면이 열려요', onclick: () => recEnter(c.id, redraw) }, '📝 기록 모드'),
-        !isL ? h('button', { class: 'sm', title: '대진표 모양 바꾸기', onclick: () => { C.bmode = C.bmode === 'h' ? 'v' : 'h'; saveView(); redraw(); } }, C.bmode === 'h' ? '⇄ 가로' : '⇅ 세로') : null,
+        !isL ? h('button', { class: 'sm cz-bmode', 'data-noic': '1', title: '대진표를 가로로 볼지 세로로 볼지 바꿔요', onclick: () => { C.bmode = C.bmode === 'h' ? 'v' : 'h'; saveView(); redraw(); } }, C.bmode === 'h' ? '⇄ 가로' : '⇅ 세로') : null,
         !played ? h('button', { class: 'sm', title: isL ? '경기 순서를 무작위로 다시 짜요' : '대진을 무작위로 다시 짜요', onclick: shuffleIt }, '🔀 대진표 섞기') : null,
         h('button', { class: 'sm', onclick: () => editDialog(c, upd) }, '⚙ 설정'),
         h('button', { class: 'sm', disabled: !played, onclick: async () => { if (!await uiConfirm('경기 기록을 모두 지울까요? 대진과 참가자는 그대로 두고 결과만 지워요.')) return; c.res = {}; c.live = {}; upd(); } }, '기록 초기화'),
@@ -902,7 +902,7 @@ async function recOpen(id, redraw) {
           } }, '나가기'))),
       h('div', { class: 'rec-prog' }, bar(p.pct, icOf(c)), h('b', null, p.pct + '%')),
       isL ? recRank(c, nm) : null,
-      !isL ? recBracket(c, nm, open)
+      !isL ? recBracket(c, nm, open, draw)
       : c.courts > 1 && cview
         ? [h('div', { class: 'rec-courts', style: `--cn:${c.courts}` }, Array.from({ length: c.courts }, (_, ci) => {
             const r1 = ready.filter((x) => x.court === ci + 1), d1 = done.filter((x) => x.court === ci + 1);
@@ -919,10 +919,12 @@ async function recOpen(id, redraw) {
   draw();
 }
 /* 기록 모드(토너먼트): 대진표를 세로로 — 위가 첫 경기, 아래로 갈수록 결승 */
-function recBracket(c, nm, open) {
+function recBracket(c, nm, open, redraw) {
   const br = bracket(c);
+  let m = 'v'; try { m = localStorage.getItem('rec_bmode') || 'v'; } catch (e) { /* 기본 세로 */ }
   return h('div', { class: 'rec-brcard' },
-    h('div', { class: 'cz-scroll' }, bracketEl(c, br, nm, open, 'v')),
+    h('div', { class: 'rec-brtop' }, h('button', { class: 'cz-bmode', 'data-noic': '1', title: '대진표를 가로로 볼지 세로로 볼지 바꿔요', onclick: () => { try { localStorage.setItem('rec_bmode', m === 'v' ? 'h' : 'v'); } catch (e) { /* 저장 안 됨 */ } redraw(); } }, m === 'h' ? '⇄ 가로' : '⇅ 세로')),
+    h('div', { class: 'cz-scroll' }, bracketEl(c, br, nm, open, m)),
     br.third ? h('div', { class: 'cz-third big' }, h('span', { class: 'cz-bname' }, '3·4위전'), bmBox(c, br.third, nm, open)) : null,
     h('p', { class: 'muted', style: 'font-size:13px;text-align:center;margin:14px 0 0' }, '파란 테두리 경기를 누르면 결과를 적을 수 있어요.'));
 }

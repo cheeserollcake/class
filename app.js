@@ -5,6 +5,8 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = new URLSearchParams(location.search).has('demo');   // 주소 뒤에 ?demo 를 붙였을 때만 체험(데모) 모드
 const $ = (s, el = document) => el.querySelector(s);
 const clone = (o) => JSON.parse(JSON.stringify(o));
+/* 문장 나누기 (오래된 브라우저도 되게 lookbehind 없이) */
+const splitSents = (t) => String(t == null ? '' : t).replace(/([.!?。\n])/g, '$1\u0000').replace(/([가-힣][함음됨임다])\s+/g, '$1\u0000').split('\u0000');
 
 /* ---------- DOM 도우미 ---------- */
 function h(tag, attrs, ...kids) {
@@ -218,7 +220,8 @@ async function startApp() {
     if (!S.curBoard && S.boards.length) S.curBoard = S.boards[0].id;
     // 주소 뒤 #board 처럼 메뉴를 적으면 그 메뉴로 열기 (학급보드판 "새 창으로")
     const ht = location.hash.slice(1); const tt = TABS.find((x) => x.id === ht); if (tt && !tt.pw) S.tab = ht;
-    renderShell(); loadIcon();
+    renderShell(); loadIcon(); setHash(true);
+    if (tt && tt.pw) go(ht);   // 잠긴 메뉴 주소로 열면 비밀번호를 물어봄
     if (APP.contestRecResume) APP.contestRecResume();
   } catch (e) {
     if (DEMO) { root.textContent = errMsg(e); return; }
@@ -288,7 +291,10 @@ function renderShell() {
   const fab = h('button', { class: 'menu-fab' + (closed ? ' show' : ''), title: '메뉴 보이기', onclick: () => setClosed(false) }, '☰');
   const nav = h('nav', { class: 'side' + (closed ? ' closed' : '') },
     h('div', { class: 'brand' }, h('span', null, '학급관리'), tog),
-    TABS.map((t) => h('button', { class: 'nav-btn' + (S.tab === t.id ? ' active' : ''), onclick: () => go(t.id) },
+    TABS.map((t) => h('a', { class: 'nav-btn' + (S.tab === t.id ? ' active' : ''), href: '#' + t.id, onclick: (e) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button) return;   // Ctrl·가운데 클릭 → 브라우저가 새 탭으로
+      e.preventDefault(); go(t.id);
+    } },
       h('span', null, t.name), t.pw ? h('span', { class: 'lock', title: S.unlocked ? '열려 있음' : '잠김' }, APP.lockIc(!S.unlocked)) : null)),
     h('div', { class: 'spacer' }),
     S.unlocked ? h('button', { class: 'ghost sm', onclick: () => { lock(); toast('잠갔습니다'); } }, APP.lockIc(true), ' 지금 잠그기') : null,
@@ -300,14 +306,23 @@ function renderShell() {
 }
 async function go(id) {
   const leaving = S.tab === 'setup' && id !== 'setup';
-  if (leaving && S.rosterDirty && !await uiConfirm('저장하지 않은 명렬표 변경이 있습니다. 이동할까요?')) return;
   const t = TABS.find((x) => x.id === id);
-  if (t.pw && !S.unlocked) return askPw(() => go(id));
+  if (!t) return setHash(true);
+  if (leaving && S.rosterDirty && !await uiConfirm('저장하지 않은 명렬표 변경이 있습니다. 이동할까요?')) return setHash(true);
+  if (leaving && S.seatDraft && S.seatDirty && S.seatDirty() && !await uiConfirm('저장하지 않은 자리 설정 변경이 있어요. 저장하지 않고 이동할까요?')) return setHash(true);
+  if (t.pw && !S.unlocked) { setHash(true); return askPw(() => go(id)); }
   // 초기 비밀번호(000000)로는 다른 잠긴 메뉴를 쓸 수 없게 → 먼저 바꾸게 함
   if (t.pw && S.defaultPw && !DEMO && !(id === 'setup' && S.setupSub === 'data')) { S.setupSub = 'data'; S.tab = 'setup'; toast('초기 비밀번호(000000)를 먼저 바꿔 주세요'); renderShell(); return; }
   if (leaving) { S.rosterDraft = null; S.rosterDirty = false; S.seatDraft = null; }
-  S.tab = id; renderShell();
+  S.tab = id; setHash(); renderShell();
 }
+/* 메뉴마다 주소: …/#contest 처럼. 새 탭·즐겨찾기·새로고침·뒤로가기 */
+function setHash(replace) {
+  if (location.hash.slice(1) === S.tab) return;
+  try { history[replace ? 'replaceState' : 'pushState'](null, '', location.pathname + location.search + '#' + S.tab); } catch (e) { /* 안 됨 */ }
+}
+window.addEventListener('hashchange', () => { const id = location.hash.slice(1); if (id && id !== S.tab && $('#main')) go(id); });
+window.addEventListener('popstate', () => { const id = location.hash.slice(1); if (id && id !== S.tab && $('#main')) go(id); });
 /* 페이지 너비 4단계 (좁게·보통·넓게·기본) — 페이지마다 이 브라우저에 기억 */
 const PW = [760, 1000, 1280, 0];
 function renderPage() {
@@ -319,15 +334,16 @@ function renderPage() {
   const tools = h('div', { class: 'pt-r' });
   const NOW = ['board', 'draw', 'submit', 'seat'];   // 너비 버튼을 두지 않는 페이지
   const wbtn = APP.widthCtl && !NOW.includes(S.tab) ? APP.widthCtl(wi, 4, (k) => { try { localStorage.setItem('pw_' + S.tab, k); } catch (e) { /* 저장 안 됨 */ } renderPage(); }) : null;
-  if (wbtn) tools.append(wbtn);
+  const fbtn = fontBtn();
+  tools.append(fbtn); if (wbtn) tools.append(wbtn);
   const center = h('div', { class: 'pt-c' });
   const top = h('div', { class: 'page-top' }, h('div', { class: 'pt-l' }), center, tools);
-  S._tools = tools; S._wbtn = wbtn;
+  S._tools = tools; S._wbtn = wbtn; S._fbtn = fbtn;
   let page;
   if (S.tab === 'setup') page = pageSetup();
   else if (S.tab === 'submit') page = pageSubmit();
   else if (APP.pages[S.tab]) page = APP.pages[S.tab]();
-  else page = h('div', { class: 'card placeholder' }, '이 메뉴는 준비 중입니다.');
+  else page = h('div', { class: 'card placeholder' }, '이 메뉴를 불러오지 못했어요. 새로고침(Ctrl+Shift+R)해 보세요.', (window.__jsErr || []).length ? h('div', { class: 'muted', style: 'font-size:12px;margin-top:8px' }, '오류: ' + window.__jsErr.join(' / ')) : null);
   body.append(page); main.append(top, body);
   // 페이지 맨 위 하위 메뉴(탭)는 가운데 줄로 옮김 (너비 버튼은 오른쪽 고정)
   const tabs = page && page.querySelector && [...page.children].find((x) => x.classList && x.classList.contains('tabs'));
@@ -335,8 +351,47 @@ function renderPage() {
 }
 /* 페이지 오른쪽 위(너비 버튼 왼쪽)에 버튼 붙이기 */
 /* 너비 버튼을 페이지 안 원하는 곳으로 옮기기 (대회 관리 등) */
-function takeWidthBtn() { return S._wbtn || null; }
-function pageTool(el) { if (S._tools && el) S._tools.insertBefore(el, S._wbtn || null); }
+function takeWidthBtn() { return h('span', { class: 'wgrp' }, S._fbtn, S._wbtn); }
+function pageTool(el) { if (S._tools && el) S._tools.insertBefore(el, S._fbtn && S._fbtn.parentNode === S._tools ? S._fbtn : S._wbtn || null); }
+/* 글씨 크기 3단계 (사이트 전체) — 스타일시트의 px 글씨 크기를 배율만큼 키운 규칙을 만들어 붙임 */
+const FS = [1, 1.12, 1.25];
+let fsLv = 0; try { fsLv = Math.max(0, Math.min(2, Number(localStorage.getItem('font_lv')) || 0)); } catch (e) { /* 기본 */ }
+let fsBuilt = false;
+function buildFontCss() {
+  if (fsBuilt) return; fsBuilt = true;
+  const splitSel = (t) => { const out = []; let d = 0, cur = ''; for (const ch of t) { if (ch === '(' || ch === '[') d++; else if (ch === ')' || ch === ']') d--; if (ch === ',' && !d) { out.push(cur.trim()); cur = ''; } else cur += ch; } if (cur.trim()) out.push(cur.trim()); return out; };
+  const pre = (sel, k) => { const c = 'html.fs' + k; if (/^:root/.test(sel)) return c + sel.slice(5); if (/^html\b/.test(sel)) return c + sel.slice(4); return c + ' ' + sel; };
+  const css = { 1: [], 2: [] };
+  const walk = (rules, wrap) => {
+    for (const r of rules) {
+      if (r.cssRules && r.conditionText != null && !(r.style)) {
+        const kind = r.constructor && /Container/.test(r.constructor.name) ? '@container' : r.constructor && /Supports/.test(r.constructor.name) ? '@supports' : '@media';
+        const inner = { 1: [], 2: [] }; const save = { 1: css[1], 2: css[2] };
+        css[1] = inner[1]; css[2] = inner[2]; walk(r.cssRules, true); css[1] = save[1]; css[2] = save[2];
+        [1, 2].forEach((k) => { if (inner[k].length) css[k].push(`${kind} ${r.conditionText} {${inner[k].join('')}}`); });
+        continue;
+      }
+      if (!r.style || !r.selectorText) continue;
+      const v = r.style.getPropertyValue('font-size'), m = /^([\d.]+)px$/.exec(v.trim());
+      if (!m) continue;
+      const imp = r.style.getPropertyPriority('font-size') ? ' !important' : '';
+      const sels = splitSel(r.selectorText);
+      [1, 2].forEach((k) => css[k].push(`${sels.map((x) => pre(x, k)).join(',')}{font-size:${Math.round(+m[1] * FS[k] * 10) / 10}px${imp}}`));
+    }
+  };
+  for (const sh of document.styleSheets) { let rules; try { rules = sh.cssRules; } catch (e) { continue; } if (rules) walk(rules); }
+  const st = document.createElement('style'); st.id = 'font-scale';
+  st.textContent = `html.fs1{font-size:${FS[1] * 100}%}html.fs2{font-size:${FS[2] * 100}%}` + css[1].join('') + css[2].join('');
+  document.head.append(st);
+}
+function applyFont() { if (fsLv) buildFontCss(); document.documentElement.classList.remove('fs1', 'fs2'); if (fsLv) document.documentElement.classList.add('fs' + fsLv); }
+function fontBtn() {
+  return h('button', { type: 'button', class: 'fbtn', 'data-noic': '1', title: '글씨 크기 (누를 때마다 커져요: 기본 → 크게 → 더 크게)', onclick: () => {
+    fsLv = (fsLv + 1) % 3; try { localStorage.setItem('font_lv', fsLv); } catch (e) { /* 저장 안 됨 */ }
+    applyFont(); renderPage(); window.dispatchEvent(new Event('resize'));
+  } }, h('span', { class: 'fbtn-g' }, '가'), h('sup', null, fsLv + 1));
+}
+applyFont();
 function lock() {
   S.unlocked = false; S.pw = ''; S.rosterDraft = null; S.rosterDirty = false; S.seatDraft = null;
   S.roster = S.roster.map((x) => ({ num: x.num, name: x.name, gender: x.gender, surname: x.surname || '' }));
@@ -792,10 +847,18 @@ function seatEditor() {
   const avN = h('input', { class: 'n', type: 'number', min: 1, max: 12, value: 2 });
   const repIn = h('input', { class: 'n', type: 'number', min: 0, max: 20, value: d.noRepeat, onchange: () => { d.noRepeat = Math.max(0, Number(repIn.value) | 0); } });
 
-  const seatSave = h('button', { class: 'primary', onclick: async () => {
-    try { await api('saveSeat', { seat: d }); S.seat = clone(d); toast('자리 설정을 저장했습니다'); }
+  // 저장 버튼: 칸마다 하나씩. 어느 것을 눌러도 지금 고친 자리 설정 전체를 저장해요
+  const saveBtns = [];
+  const isDirty = () => JSON.stringify(d) !== JSON.stringify(S.seat);
+  const updSave = () => { const dirty = isDirty(); saveBtns.forEach((b) => { b.disabled = !dirty; b.classList.toggle('primary', dirty); b.textContent = dirty ? '저장' : '저장됨'; }); };
+  const doSave = async () => {
+    try { await api('saveSeat', { seat: d }); S.seat = clone(d); toast('자리 설정을 저장했습니다'); updSave(); }
     catch (e) { toast(errMsg(e), true); }
-  } }, '자리 설정 저장');
+  };
+  const mkSave = () => { const b = h('button', { class: 'sm seat-save', 'data-noic': '1', title: '저장해야 자리 관리·뽑기에 반영돼요', onclick: doSave }, '저장'); saveBtns.push(b); return b; };
+  const cardH = (title) => h('div', { class: 'card-h' }, h('h3', null, title), mkSave());
+  const seatSave = mkSave();
+  S.seatDirty = isDirty;
   const left = h('div', { class: 'card' },
     h('div', { class: 'row gap' },
       h('span', null, '가로'), colsIn, h('span', null, '× 세로'), rowsIn,
@@ -822,13 +885,13 @@ function seatEditor() {
 
   const right = h('div', null,
     h('div', { class: 'seat-rt' }, h('div', { class: 'seat-rt-l' },
-    h('div', { class: 'card' }, h('h3', null, '자리 배치 규칙'),
+    h('div', { class: 'card' }, cardH('자리 배치 규칙'),
       h('div', { class: 'radios' }, MODES.map(([v, n]) => h('label', null, h('input', { type: 'radio', name: 'mode', checked: d.mode === v, onchange: () => { d.mode = v; } }), n))),
       h('label', { class: 'row', style: 'gap:6px;margin-top:10px;cursor:pointer' }, h('input', { type: 'checkbox', checked: !!d.teamBalance, onchange: (e) => { d.teamBalance = e.target.checked; } }), '모둠에 남녀 최대한 같은 비율로'),
       h('div', { class: 'muted', style: 'margin-top:4px;line-height:1.6' }, '체크하면 위의 짝 규칙을 기본으로 하되, 모든 모둠을 합쳐서 남녀 비율이 최대한 1:1에 가깝도록 맞춰요. (학급 전체 성비가 1:1이 아니면 그 비율에 맞춰요)')),
-    h('div', { class: 'card' }, h('h3', null, '같은 짝·모둠 반복 방지'),
+    h('div', { class: 'card' }, cardH('같은 짝·모둠 반복 방지'),
       h('div', { class: 'row' }, h('span', null, '최근'), repIn, h('span', null, '번 동안 같은 짝·모둠이 되지 않게 (0 = 사용 안 함)')))),
-    h('div', { class: 'card seat-teams' }, h('h3', null, '모둠 구성'),
+    h('div', { class: 'card seat-teams' }, cardH('모둠 구성'),
       d.teams.length ? d.teams.map((t, ti) => h('div', { class: 'list-item' },
         h('span', { class: 'dot', style: `background:${TEAM_COLORS[ti % TEAM_COLORS.length]}` }),
         h('input', { value: t.name, maxlength: 12, style: 'flex:1;min-width:0', oninput: (e) => { t.name = e.target.value; }, onchange: () => rerender() }),
@@ -836,11 +899,11 @@ function seatEditor() {
         h('button', { class: 'sm ghost', onclick: () => { d.teams.splice(ti, 1); rerender(); } }, '✕')))
         : h('div', { class: 'muted' }, '왼쪽에서 "모둠 지정"을 고르고 여러 자리를 누른 뒤 "모둠 만들기"를 눌러 주세요.'))),
     h('div', { class: 'seat-fa' },
-    h('div', { class: 'card' }, h('h3', null, '고정 자리'),
+    h('div', { class: 'card' }, cardH('고정 자리'),
       h('div', { class: 'row' }, fixSel, h('button', { class: 'sm', onclick: () => { ui.pick = Number(fixSel.value); rerender(); } }, '자리 고르기')),
       d.fixed.map((f, i) => h('div', { class: 'list-item' }, h('span', null, `${stuName(f.num)} → ${Math.floor(f.idx / d.cols) + 1}행 ${(f.idx % d.cols) + 1}열`),
         h('button', { class: 'sm ghost', onclick: () => { d.fixed.splice(i, 1); rerender(); } }, '✕')))),
-    h('div', { class: 'card' }, h('h3', null, '기피 설정'),
+    h('div', { class: 'card' }, cardH('기피 설정'),
       h('div', { class: 'row' }, avA, h('span', null, '와'), avB), h('div', { class: 'row', style: 'margin-top:6px' }, avType, avN, h('span', { class: 'muted' }, '칸'),
         h('button', { class: 'sm', onclick: () => {
           if (avA.value === avB.value) return toast('서로 다른 학생을 고르세요', true);
@@ -851,7 +914,11 @@ function seatEditor() {
     );
 
   if (!S.roster.length) return h('div', { class: 'card placeholder' }, '먼저 "학생 명렬표"를 입력해 주세요.');
-  return h('div', { class: 'seat-layout' }, left, right);
+  const wrapEl = h('div', { class: 'seat-layout' }, left, right);
+  const later = () => setTimeout(updSave, 0);
+  wrapEl.addEventListener('change', later); wrapEl.addEventListener('input', later);
+  updSave();
+  return wrapEl;
 }
 
 /* =====================================================
@@ -1069,7 +1136,7 @@ async function kvDel(key) {
   partCnt[key] = 0; return r;
 }
 const APP = window.APP = {
-  S, h, $, api, toast, errMsg, clone, byNum, ERR, gcls, DEMO,
+  S, h, $, api, toast, errMsg, clone, byNum, ERR, gcls, DEMO, splitSents,
   pages: {}, onLock: [], onClear: [], clearPlan, subDisplayName: (st) => subDisplayName(st), byNum, queueBoardSave: (b) => queueBoardSave(b),
   renderPage: () => renderPage(), go: (id) => go(id), pageTool: (el) => pageTool(el), takeWidthBtn: () => takeWidthBtn(),
   kvGet, kvSet, kvDel,

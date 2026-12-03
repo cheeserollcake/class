@@ -375,7 +375,7 @@ function autoCands(info, num) {
   if (!info) return out;
   const add = (key, kind, pol, list) => list.forEach((t, i) => out.push({ id: `auto:${key}:${i}`, kind, pol, text: t, auto: true }));
   const A = actorRe(num);
-  const sents = info.logs.flatMap((l) => String(l.text).split(/(?<=[.!?。\n])|(?<=[가-힣][함음됨임다])\s+/).map((t) => ({ t, tone: l.tone })));
+  const sents = info.logs.flatMap((l) => APP.splitSents(l.text).map((t) => ({ t, tone: l.tone })));
   const hit = (a) => sents.some((x) => (a.pol > 0 ? x.tone > 0 : x.tone < 0) && a.re.test(x.t) && (!A || A.main.test(x.t) || (a.key === 'fight' && A.mutual.test(x.t))));
   AUTO.forEach((a) => { if (hit(a)) add(a.key, a.kind, a.pol, a.t); });
   const half = info.raters >= 3;

@@ -153,7 +153,7 @@ function pairEngine(content, al) {
   const out = new Map(), ctx = [];   // ctx: 지금까지 나온 학생(순서대로)
   let last2 = [];
   const add = (a, b, v) => { if (a === b || !v) return; const k = a < b ? a + '-' + b : b + '-' + a; out.set(k, (out.get(k) || 0) + v); };
-  const sents = String(content).split(/(?<=[.!?。\n])|(?<=[가-힣][함음됨임다])\s+/).map((x) => x.trim()).filter(Boolean);
+  const sents = APP.splitSents(content).map((x) => x.trim()).filter(Boolean);
   sents.forEach((t) => {
     const sp = findStudents(t, al).spans.map((x) => ({ start: x.start, end: x.end, nums: x.nums, role: roleAt(t, x.end) }));
     // 대명사(둘이, 셋의, 둘 사이 …)를 앞에 나온 학생들로 바꾸기
@@ -217,7 +217,7 @@ function pairEngine(content, al) {
 const PAIR_V = { 1: 1, 0: 0, '-1': -1 };
 APP._pairTest = (text) => [...pairEngine(text, buildAliases()).entries()].map(([k, v]) => k.split('-').map((n) => stuName(n)).join('–') + ' ' + v);   // 시험용
 function analyzeLog(l, al) {
-  const sents = String(l.content).split(/(?<=[.!?。\n])|(?<=[가-힣][함음됨임다])\s+/).map((x) => x.trim()).filter(Boolean);
+  const sents = APP.splitSents(l.content).map((x) => x.trim()).filter(Boolean);
   const total = sents.reduce((a, t) => a + sentenceTone(t), 0);
   const manual = l.tone && l.tone in TONE_OF;
   const tone = manual ? TONE_OF[l.tone] : Math.abs(total) < 0.5 ? 0 : Math.sign(total);
