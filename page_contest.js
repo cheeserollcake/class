@@ -752,7 +752,12 @@ function compView(c, redraw) {
           : h('div', { class: 'cz-mlist' }, shown.map((x) => mrow(x, false))));
     main = h('div', { class: 'cz-cols' }, rankCard, sched);
   } else {
-    const bcard = h('section', { class: 'card' }, h('div', { class: 'cz-ch' }, h('b', null, '대진표')), h('div', { class: 'cz-scroll' }, bracketEl(c, br, nm, open)),
+    const onSwap = (a, b) => {
+      const t = c.slots.slice(); [t[a], t[b]] = [t[b], t[a]];
+      for (let i = 0; i < t.length; i += 2) if (t[i] == null && t[i + 1] == null) return toast('한 경기의 두 자리가 모두 부전승이 될 수는 없어요', true);
+      c.slots = t; Object.keys(c.live || {}).forEach((k) => { if (/^t0-/.test(k)) delete c.live[k]; }); upd(); toast('자리를 바꿨어요');
+    };
+    const bcard = h('section', { class: 'card' }, h('div', { class: 'cz-ch' }, h('b', null, '대진표'), h('span', { class: 'muted cz-draghint' }, '첫 경기의 이름(또는 부전승 칸)을 끌어서 다른 자리에 놓으면 서로 바뀌어요 · 휴대폰은 길게 누른 뒤 끌기')), h('div', { class: 'cz-scroll' }, bracketEl(c, br, nm, open, null, onSwap)),
       br.third ? h('div', { class: 'cz-third' }, h('span', { class: 'cz-bname' }, '3·4위전'), bmBox(c, br.third, nm, open)) : null);
     main = bcard;
   }
@@ -761,14 +766,15 @@ function compView(c, redraw) {
 /* 토너먼트 경기 상자 */
 function bmBox(c, x, nm, open) {
   const out = c.out, big = c.big, r = x.res;
-  const line = (id, w, s) => h('div', { class: 'cz-bl' + (w ? ' win' : '') + (id == null ? ' tbd' : '') + (id != null && out[id] ? ' out' : '') }, h('span', null, id != null ? nm(id) : x.bye ? '부전승' : '미정', id != null && big[id] ? ' 🔥' : '', id != null ? memEl(c, id) : null), s != null && s !== '' ? h('b', null, s) : null);
+  const slot = (k) => (x.r === 0 && /^t0-/.test(x.key || '') ? x.i * 2 + k : null);
+  const line = (id, w, s, k) => h('div', { class: 'cz-bl' + (w ? ' win' : '') + (id == null ? ' tbd' : '') + (id != null && out[id] ? ' out' : ''), 'data-slot': slot(k) }, h('span', null, id != null ? nm(id) : x.bye ? '부전승' : '미정', id != null && big[id] ? ' 🔥' : '', id != null ? memEl(c, id) : null), s != null && s !== '' ? h('b', null, s) : null);
   const sv = (k) => (!r ? null : c.scoring === 'wdl' ? (r.w === k ? '승' : '') : k === 'a' ? r.sa : r.sb);
   return h('button', { type: 'button', class: 'cz-bm' + (x.bye ? ' bye' : '') + (x.a != null && x.b != null && !x.bye ? ' play' : '') + (r ? ' done' : ''), 'data-key': x.key, onclick: () => open(x) },
     x.no ? h('small', null, (x.rn ? (x.name === '결승' ? '결승' : `${x.name} ${x.rn}경기`) : `${x.no}경기`) + (c.courts > 1 && x.court ? ` · ${x.court}경기장` : '')) : null,
-    line(x.a, r ? r.w === 'a' : x.bye && x.a != null, sv('a')), line(x.b, r ? r.w === 'b' : x.bye && x.b != null, sv('b')));
+    line(x.a, r ? r.w === 'a' : x.bye && x.a != null, sv('a'), 0), line(x.b, r ? r.w === 'b' : x.bye && x.b != null, sv('b'), 1));
 }
 /* 대진표: 상자를 놓고 선은 SVG로 이어요 (이긴 쪽 선은 색) */
-function bracketEl(c, br, nm, open, force) {
+function bracketEl(c, br, nm, open, force, onSwap) {
   const vert = force ? force === 'v' : C.bmode === 'v';
   const wrap = h('div', { class: 'cz-br ' + (vert ? 'v' : 'h') + (force ? ' big' : '') });
   const cols = br.rounds.map((ms, r) => h('div', { class: 'cz-bcol' }, h('span', { class: 'cz-bname' }, ms[0].name), h('div', { class: 'cz-bms' }, ms.map((x) => h('div', { class: 'cz-bcell' }, bmBox(c, x, nm, open), r === br.rounds.length - 1 && x.w != null ? h('span', { class: 'cz-champtag' }, `우승 · ${nm(x.w)}`) : null)))));
@@ -794,7 +800,53 @@ function bracketEl(c, br, nm, open, force) {
   };
   requestAnimationFrame(() => requestAnimationFrame(draw));
   window.addEventListener('resize', function f() { if (!wrap.isConnected) return window.removeEventListener('resize', f); draw(); });
+  if (onSwap) slotDrag(wrap, c, onSwap);
   return wrap;
+}
+/* 첫 경기 자리 끌어서 바꾸기 (마우스: 바로 끌기 / 터치: 길게 누른 뒤 끌기). 결과가 있는 경기 줄기는 잠김 */
+function slotDrag(wrap, c, onSwap) {
+  const locked = (k) => { let i = k >> 1; for (let r = 0; (c.slots.length >> (r + 1)) >= 1; r++, i >>= 1) if (c.res[`t${r}-${i}`]) return true; return false; };
+  wrap.querySelectorAll('.cz-bl[data-slot]').forEach((el) => el.classList.toggle('dragok', !locked(+el.dataset.slot)));
+  let st = null, noClick = 0;
+  const clear = () => { if (!st) return; clearTimeout(st.timer); if (st.ghost) st.ghost.remove(); wrap.querySelectorAll('.drop-on, .drag-src').forEach((e) => e.classList.remove('drop-on', 'drag-src')); document.body.classList.remove('cz-dragging'); st = null; };
+  const target = (x, y) => { const el = document.elementFromPoint(x, y), t = el && el.closest && el.closest('.cz-bl[data-slot]'); return t && wrap.contains(t) && !locked(+t.dataset.slot) ? t : null; };
+  const move = (x, y) => {
+    st.x = x; st.y = y; if (!st.on) return;
+    st.ghost.style.left = x + 'px'; st.ghost.style.top = y + 'px';
+    wrap.querySelectorAll('.drop-on').forEach((e) => e.classList.remove('drop-on'));
+    const t = target(x, y); if (t && t !== st.src) t.classList.add('drop-on');
+  };
+  const begin = () => {
+    st.on = true; st.src.classList.add('drag-src');
+    const g = st.src.cloneNode(true); g.className = 'cz-bl cz-ghost'; g.style.width = st.src.offsetWidth + 'px';
+    document.body.append(g); st.ghost = g; document.body.classList.add('cz-dragging'); move(st.x, st.y);
+    try { if (navigator.vibrate) navigator.vibrate(20); } catch (e) { /* 없음 */ }
+  };
+  wrap.addEventListener('pointerdown', (e) => {
+    const src = e.target.closest('.cz-bl[data-slot]'); if (!src || e.button) return;
+    const k = +src.dataset.slot; if (locked(k)) return;
+    clear(); st = { src, k, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, on: false, mouse: e.pointerType === 'mouse' };
+    if (!st.mouse) st.timer = setTimeout(() => { if (st) begin(); }, 380);
+  });
+  const pm = (e) => {
+    if (!wrap.isConnected) return off();
+    if (!st) return;
+    if (!st.on) { const d = Math.hypot(e.clientX - st.sx, e.clientY - st.sy); if (st.mouse && d > 6) begin(); else if (!st.mouse && d > 10) return clear(); }
+    move(e.clientX, e.clientY);
+  };
+  const pu = (e) => {
+    if (!st) return;
+    if (st.on) {
+      const t = target(e.clientX, e.clientY), a = st.k; noClick = Date.now(); clear();
+      if (t && +t.dataset.slot !== a) onSwap(a, +t.dataset.slot);
+    } else clear();
+  };
+  const tm = (e) => { if (st && st.on) e.preventDefault(); };
+  const off = () => { window.removeEventListener('pointermove', pm); window.removeEventListener('pointerup', pu); window.removeEventListener('pointercancel', clear); window.removeEventListener('touchmove', tm); };
+  window.addEventListener('pointermove', pm); window.addEventListener('pointerup', pu); window.addEventListener('pointercancel', clear);
+  window.addEventListener('touchmove', tm, { passive: false });
+  wrap.addEventListener('click', (e) => { if (Date.now() - noClick < 400) { e.stopPropagation(); e.preventDefault(); } }, true);
+  wrap.addEventListener('contextmenu', (e) => { if (e.target.closest('.cz-bl.dragok')) e.preventDefault(); });
 }
 /* 팀 수정 */
 function teamEdit(c, onDone) {

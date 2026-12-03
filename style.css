@@ -1251,3 +1251,13 @@ a.nav-btn.active { color: #fff; }
 .card-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .card-h h3 { margin: 0; }
 .seat-save:disabled { opacity: 1; background: #eef0f3; color: #6b7280; cursor: default; }
+/* 대진표 자리 끌어서 바꾸기 */
+.cz-bl.dragok { cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.cz-bl.dragok:hover { outline: 2px dashed #93b4f5; outline-offset: -2px; }
+.cz-bl.drag-src { opacity: .35; }
+.cz-bl.drop-on { outline: 3px solid var(--primary) !important; outline-offset: -3px; background: #dbe7ff; }
+.cz-ghost { position: fixed; z-index: 300; pointer-events: none; transform: translate(-50%, -50%) rotate(-2deg); background: #fff; border: 2px solid var(--primary); box-shadow: 0 8px 22px rgba(0,0,0,.2); border-radius: 8px; }
+body.cz-dragging, body.cz-dragging * { cursor: grabbing !important; user-select: none; }
+.cz-draghint { font-size: 12.5px; margin-left: 10px; font-weight: 400; }
+/* 위쪽 작은 진행 바의 아이콘은 멈춤 (큰 진행 바만 움직임) */
+.cz-cbar .cz-run em { animation: none !important; }
