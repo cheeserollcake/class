@@ -768,9 +768,9 @@ function bmBox(c, x, nm, open) {
     line(x.a, r ? r.w === 'a' : x.bye && x.a != null, sv('a')), line(x.b, r ? r.w === 'b' : x.bye && x.b != null, sv('b')));
 }
 /* 대진표: 상자를 놓고 선은 SVG로 이어요 (이긴 쪽 선은 색) */
-function bracketEl(c, br, nm, open) {
-  const vert = C.bmode === 'v';
-  const wrap = h('div', { class: 'cz-br ' + (vert ? 'v' : 'h') });
+function bracketEl(c, br, nm, open, force) {
+  const vert = force ? force === 'v' : C.bmode === 'v';
+  const wrap = h('div', { class: 'cz-br ' + (vert ? 'v' : 'h') + (force ? ' big' : '') });
   const cols = br.rounds.map((ms, r) => h('div', { class: 'cz-bcol' }, h('span', { class: 'cz-bname' }, ms[0].name), h('div', { class: 'cz-bms' }, ms.map((x) => h('div', { class: 'cz-bcell' }, bmBox(c, x, nm, open), r === br.rounds.length - 1 && x.w != null ? h('span', { class: 'cz-champtag' }, `우승 · ${nm(x.w)}`) : null)))));
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('class', 'cz-blines');
   wrap.append(svg, ...cols);
@@ -891,7 +891,7 @@ async function recOpen(id, redraw) {
       h('div', { class: 'rec-head' },
         h('div', { class: 'rec-title' }, h('span', { class: 'cz-badge' }, '📝 기록 모드'), h('b', null, c.name), h('span', { class: 'muted' }, `${p.done} / ${p.total}경기`)),
         h('div', { class: 'rec-tools' },
-          c.courts > 1 ? seg(cview ? 'c' : 'l', [['c', '경기장 보기'], ['l', '한 줄 보기']], (v) => { cview = v === 'c'; try { localStorage.setItem('rec_cv', cview ? 'court' : 'list'); } catch (e) { /* 저장 안 됨 */ } draw(); }) : null,
+          isL && c.courts > 1 ? seg(cview ? 'c' : 'l', [['c', '경기장 보기'], ['l', '한 줄 보기']], (v) => { cview = v === 'c'; try { localStorage.setItem('rec_cv', cview ? 'court' : 'list'); } catch (e) { /* 저장 안 됨 */ } draw(); }) : null,
           APP.widthCtl(wi, RW.length, (v) => { wi = v; try { localStorage.setItem('rec_w2', wi); } catch (e) { /* 저장 안 됨 */ } draw(); }),
           h('button', { class: 'sm danger', onclick: async () => {
             if (!(await pwAsk('기록 모드 나가기', '나가려면 선생님 비밀번호를 넣어 주세요.'))) return;
@@ -902,7 +902,8 @@ async function recOpen(id, redraw) {
           } }, '나가기'))),
       h('div', { class: 'rec-prog' }, bar(p.pct, icOf(c)), h('b', null, p.pct + '%')),
       isL ? recRank(c, nm) : null,
-      c.courts > 1 && cview
+      !isL ? recBracket(c, nm, open)
+      : c.courts > 1 && cview
         ? [h('div', { class: 'rec-courts', style: `--cn:${c.courts}` }, Array.from({ length: c.courts }, (_, ci) => {
             const r1 = ready.filter((x) => x.court === ci + 1), d1 = done.filter((x) => x.court === ci + 1);
             return h('div', { class: 'rec-court' }, h('b', { class: 'rec-court-h' }, `${ci + 1}경기장`, h('span', null, ` 남은 ${r1.length}`)),
@@ -913,9 +914,17 @@ async function recOpen(id, redraw) {
         : [ready.length ? [h('div', { class: 'rec-h' }, `다가올 경기 ${ready.length}`), h('div', { class: 'rec-list' }, ready.map((x, k) => row(x, k, 'ready')))] : h('div', { class: 'rec-empty' }, p.total && p.done === p.total ? '🏁 모든 경기가 끝났어요!' : '지금 할 수 있는 경기가 없어요.'),
           wait.length ? [h('div', { class: 'rec-h' }, `대기 (앞 경기 결과를 기다려요) ${wait.length}`), h('div', { class: 'rec-list' }, wait.map((x, k) => row(x, k, 'wait')))] : null,
           done.length ? [h('div', { class: 'rec-h' }, `끝난 경기 ${done.length}`), h('div', { class: 'rec-list' }, done.slice().reverse().map((x, k) => row(x, k, 'done')))] : null],
-      h('p', { class: 'muted', style: 'font-size:12px;text-align:center;margin:16px 0' }, '경기를 누르면 결과를 적을 수 있어요. 끝난 경기는 아래로 내려가요. "N경기"를 누르면 경기 중 표시가 켜져요.')));
+      !isL ? null : h('p', { class: 'muted', style: 'font-size:12px;text-align:center;margin:16px 0' }, '경기를 누르면 결과를 적을 수 있어요. 끝난 경기는 아래로 내려가요. "N경기"를 누르면 경기 중 표시가 켜져요.')));
   };
   draw();
+}
+/* 기록 모드(토너먼트): 대진표를 세로로 — 위가 첫 경기, 아래로 갈수록 결승 */
+function recBracket(c, nm, open) {
+  const br = bracket(c);
+  return h('div', { class: 'rec-brcard' },
+    h('div', { class: 'cz-scroll' }, bracketEl(c, br, nm, open, 'v')),
+    br.third ? h('div', { class: 'cz-third big' }, h('span', { class: 'cz-bname' }, '3·4위전'), bmBox(c, br.third, nm, open)) : null,
+    h('p', { class: 'muted', style: 'font-size:13px;text-align:center;margin:14px 0 0' }, '파란 테두리 경기를 누르면 결과를 적을 수 있어요.'));
 }
 /* 새로고침해도 기록 모드가 풀리지 않게 */
 APP.contestRecResume = () => { let id = null; try { id = localStorage.getItem(REC_KEY); } catch (e) { /* 없음 */ } if (id) recOpen(id, null).catch(() => {}); };
