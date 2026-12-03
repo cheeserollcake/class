@@ -1299,3 +1299,13 @@ body.cz-dragging, body.cz-dragging * { cursor: grabbing !important; user-select:
 .sw.on i { background: var(--primary); } .sw.on i::after { left: 21px; } .sw.on { color: var(--primary); }
 .av-off .chips, .av-off .row, .av-off > .muted { opacity: .45; }
 .av-head label { font-weight: 700; font-size: 13px; }
+/* 학급 기초설정 자리배치표: 글씨 크게 (칸 폭에 맞춰) */
+.seat-layout .board-front { font-size: 28px; padding: 10px; letter-spacing: 10px; font-weight: 700; }
+.seat-layout .seat-grid { container-type: inline-size; }
+.seat-layout .seat { aspect-ratio: auto; min-height: 76px; padding: 4px 2px; font-size: clamp(18px, 4.2cqw, 30px); font-weight: 700; word-break: keep-all; }
+.seat-layout .seat .snum { font-size: clamp(22px, 5cqw, 34px); font-weight: 800; color: #1f2937; }
+.seat-layout .seat .tname { font-size: clamp(16px, 3.4cqw, 24px); font-weight: 800; }
+.seat-layout .fixed-mark { display: flex; flex-direction: column; align-items: center; line-height: 1.1; font-size: clamp(18px, 4cqw, 28px); }
+.seat-layout .fixed-mark small { font-size: .62em; font-weight: 700; opacity: .85; }
+.seat-layout .seat.off { font-size: clamp(14px, 2.8cqw, 20px); font-weight: 600; }
+.seat-layout .col-label { font-size: 22px; padding: 6px 2px; }

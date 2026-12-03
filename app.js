@@ -830,7 +830,7 @@ function seatEditor() {
       const fx = d.fixed.find((f) => f.idx === i);
       const ti = teamOf.get(i), tsel = ui.teamSel.includes(i);
       return h('div', { class: `seat ${on ? 'on ' + (gi ? 'gb' : 'ga') : 'off'}${ui.sel === i || tsel ? ' sel' : ''}${ui.pick != null && on ? ' pickable' : ''}`, style: on && ti != null ? `background:${TEAM_COLORS[ti % TEAM_COLORS.length]}` : null, onclick: () => onCell(i) },
-        on ? [fx ? h('span', { class: 'fixed-mark' }, '고정 ', stuName(fx.num)) : h('span', null, String(i + 1)), ti != null ? h('span', { class: 'tname' }, d.teams[ti].name) : null] : '사용 안 함');
+        on ? [fx ? h('span', { class: 'fixed-mark' }, h('small', null, '고정'), stuName(fx.num)) : h('span', { class: 'snum' }, String(i + 1)), ti != null ? h('span', { class: 'tname' }, d.teams[ti].name) : null] : '사용 안 함');
     }));
 
   const sizeIn = (val, onch) => h('input', { class: 'n', type: 'number', min: 1, max: 12, value: val, onchange: onch });
@@ -881,7 +881,7 @@ function seatEditor() {
     h('div', { class: 'row', style: 'margin-top:12px' },
       h('span', { class: 'muted' }, '짝·모둠 묶음'), gwIn, h('span', null, '칸 ×'), ghIn, h('span', null, '칸'),
       preset('개별', 1, 1), preset('짝', 2, 1), preset('4인 모둠', 2, 2), preset('6인 모둠', 3, 2)),
-    h('div', { class: 'banner', style: 'margin-top:12px' }, '※ 여기의 기피 설정을 뽑기에서 불러오고 싶으면 뽑기 → 팀 구성 → 설정 → "팀 구성 조건" 제목줄을 누르세요.'));
+    h('div', { class: 'banner', style: 'margin-top:12px;line-height:1.7' }, '※ 팀 뽑기 기피 설정은 뽑기 → 팀 구성 → 설정 → "팀 구성 조건" 제목줄을 누르세요.', h('br'), '기피 설정을 ON으로 할 경우, 제목이 "팀\u00a0\u00a0구성\u00a0\u00a0조건"(띄어쓰기 +1)으로 변경되어 구분할 수 있습니다.'));
 
   const right = h('div', null,
     h('div', { class: 'seat-rt' }, h('div', { class: 'seat-rt-l' },
