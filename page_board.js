@@ -141,6 +141,34 @@ function loadJsQR() {
   if (!jsqrP) jsqrP = new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js'; sc.onload = () => (window.jsQR ? res(window.jsQR) : rej(new Error('jsQR'))); sc.onerror = () => { jsqrP = null; rej(new Error('jsQR')); }; document.head.append(sc); });
   return jsqrP;
 }
+/* 이미지에서 QR 읽기: 원본 크기 → 줄인 크기 → (작으면) 키운 크기 순서로 여러 번 시도
+   (예전에는 900px로 줄인 그림에서만 읽어서, 큰 사진·화면 캡처 속 작은 QR을 놓쳤음) */
+async function readQRImg(img) {
+  const W = img.naturalWidth, H = img.naturalHeight, M = Math.max(W, H);
+  const sizes = [Math.min(1, 2400 / M), Math.min(1, 1200 / M), Math.min(1, 700 / M)];
+  if (M < 500) sizes.push(Math.min(3, 900 / M));
+  const seen = new Set();
+  for (const k of sizes) {
+    const w = Math.max(1, Math.round(W * k)), hh = Math.max(1, Math.round(H * k)); if (seen.has(w)) continue; seen.add(w);
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = hh;
+    const cx = cv.getContext('2d', { willReadFrequently: true }); cx.fillStyle = '#fff'; cx.fillRect(0, 0, w, hh); cx.imageSmoothingEnabled = k < 1; cx.drawImage(img, 0, 0, w, hh);
+    const t = await readQR(cv); if (t) return t;
+  }
+  return '';
+}
+/* QR 글자 → 링크 (https:// 없이 "www.…", "forms.gle/…"처럼 적힌 것도 링크로) */
+function qrLink(t) {
+  t = String(t || '').trim(); if (!t) return '';
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(t) && /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(t)) t = 'https://' + t;
+  return safeUrl(t) ? t : '';
+}
+/* 예전에 붙인 이미지 중 링크가 없는 것: 한 번 더 QR을 읽어 보고, 찾으면 링크를 걸어 둠 */
+async function recheckQR(it, img) {
+  if (it.link || it.qrChecked) return;
+  it.qrChecked = 1;
+  const q = qrLink(await readQRImg(img).catch(() => ''));
+  if (q) { it.link = q; save(); render(); toast('이미지 속 QR 코드를 읽어 링크를 걸었어요'); } else save();
+}
 async function readQR(cv) {
   try {
     if ('BarcodeDetector' in window) {
@@ -150,7 +178,7 @@ async function readQR(cv) {
   } catch (e) { /* 다음 방법 */ }
   try {
     const jsQR = await loadJsQR(), d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height);
-    const r = jsQR(d.data, cv.width, cv.height); if (r && r.data) return String(r.data).trim();
+    const r = jsQR(d.data, cv.width, cv.height, { inversionAttempts: 'attemptBoth' }); if (r && r.data) return String(r.data).trim();
   } catch (e) { /* 못 읽음 */ }
   return '';
 }
@@ -405,8 +433,8 @@ function itemEl(it, ctx) {
     body.addEventListener('paste', (e) => { e.preventDefault(); const tx = (e.clipboardData || window.clipboardData).getData('text/plain'); document.execCommand('insertText', false, tx); });
   } else if (it.type === 'image') {
     const img = h('img', { alt: '' });
-    if (B.imgs[it.fileId]) img.src = B.imgs[it.fileId];
-    else APP.api('getFile', { fileId: it.fileId }).then((f) => { B.imgs[it.fileId] = `data:${f.mime};base64,${f.data}`; img.src = B.imgs[it.fileId]; img.onload = () => place(); }).catch(() => { img.alt = '이미지를 불러오지 못했어요'; });
+    if (B.imgs[it.fileId]) { img.src = B.imgs[it.fileId]; if (!it.link && !it.qrChecked) img.addEventListener('load', () => recheckQR(it, img), { once: true }); }
+    else APP.api('getFile', { fileId: it.fileId }).then((f) => { B.imgs[it.fileId] = `data:${f.mime};base64,${f.data}`; img.src = B.imgs[it.fileId]; img.onload = () => { place(); recheckQR(it, img); }; }).catch(() => { img.alt = '이미지를 불러오지 못했어요'; });
     img.onload = () => place();
     body = h('div', { class: 'bi-img' + (it.link ? ' has-link' : ''), title: it.link ? it.link + ' (누르면 열려요)' : null }, img, it.link ? h('span', { class: 'bi-link' }, '🔗') : null);
     if (it.link) {
@@ -785,9 +813,8 @@ async function addImage(file) {
     toast(anim ? '움직이는 GIF를 올리는 중…' : '이미지를 올리는 중…');
     const j = await APP.api('uploadFile', { name: '학급보드_' + Date.now() + (anim ? '.gif' : png ? '.png' : '.jpg'), mime, data: out.split(',')[1] });
     B.imgs[j.fileId] = out;
-    let qr = await readQR(cv);
-    if (qr && !safeUrl(qr)) qr = '';
-    const nit = { id: uid(), type: 'image', fileId: j.fileId, w: Math.min(260, cv.width) };
+    const qr = qrLink(await readQRImg(img));
+    const nit = { id: uid(), type: 'image', fileId: j.fileId, w: Math.min(260, cv.width), qrChecked: 1 };
     if (qr) nit.link = qr;
     pushUndo(); B.data.items.push(nit);
     save(); render(); toast(qr ? 'QR 코드를 읽어 링크를 걸었어요' : '이미지를 붙였어요');
