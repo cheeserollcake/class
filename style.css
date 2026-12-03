@@ -1261,3 +1261,16 @@ body.cz-dragging, body.cz-dragging * { cursor: grabbing !important; user-select:
 .cz-draghint { font-size: 12.5px; margin-left: 10px; font-weight: 400; }
 /* 위쪽 작은 진행 바의 아이콘은 멈춤 (큰 진행 바만 움직임) */
 .cz-cbar .cz-run em { animation: none !important; }
+/* 대진표 가로 스크롤: 화면 아래에 붙는 막대 */
+.cz-hwrap { position: relative; }
+.cz-hs { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.cz-hs::-webkit-scrollbar { display: none; }
+.cz-hbar { position: sticky; bottom: 0; z-index: 6; overflow-x: auto; overflow-y: hidden; height: 18px; margin: 4px -4px 0; background: var(--surface); border-top: 1px solid var(--line); }
+.cz-hbar > div { height: 1px; }
+.cz-hbar::-webkit-scrollbar { height: 12px; } .cz-hbar::-webkit-scrollbar-thumb { background: #9aa5b1; border-radius: 6px; } .cz-hbar::-webkit-scrollbar-track { background: #eef0f3; }
+/* 가로 모드 카드 폭 줄이기 */
+.cz-br.h { gap: 26px; }
+.cz-br.h .cz-bm { width: 188px; }
+.cz-br.h .cz-bcol { min-width: 190px; }
+.cz-br.h.big .cz-bm { width: 214px; }
+.cz-br.h.big .cz-bcol { min-width: 216px; }

@@ -99,6 +99,12 @@ function arranged(c) {
   out.forEach((q, i) => { q.no = i + 1; });
   return out;
 }
+/* 남녀 따로를 고르면 경기장도 남녀로 나눔 (경기장이 1개면 2개로) */
+function splitCourtsOn(d) {
+  if (!d.split) { d.mCourts = null; return; }
+  if (d.courts < 2) d.courts = 2;
+  if (!d.mCourts || d.mCourts >= d.courts) d.mCourts = Math.max(1, Math.floor(d.courts / 2));
+}
 /* 남녀 따로 리그의 대진: 부마다 따로 돌려 짜기 */
 function splitMatches(c) {
   const out = [];
@@ -287,7 +293,7 @@ function rulesBody(d, rd, isL, lock) {
       setRow('승점', '승 · 무 · 패', h('span', { class: 'cz-pts' }, ptIn('w', '승'), d.draw ? ptIn('d', '무') : null, ptIn('l', '패'))),
       setRow('승점이 같을 때', '', seg(d.scoring === 'wdl' ? 'h2h' : d.tie, d.scoring === 'wdl' ? [['h2h', '승자승 먼저']] : [['diff', '득실차 먼저'], ['h2h', '승자승 먼저']], (v) => { d.tie = v; rd(); })),
       d.unit !== 'class' ? setRow('남녀', lock.split ? '기록이 있어서 바꿀 수 없어요' : d.split ? '남자부·여자부가 따로 리그를 하고 순위도 따로 매겨요' : '모두 한 리그에서 겨뤄요',
-        seg(d.split ? 'y' : 'n', [['n', '함께', lock.split && d.split], ['y', '남녀 따로', lock.split && !d.split]], (v) => { d.split = v === 'y'; rd(); })) : null)
+        seg(d.split ? 'y' : 'n', [['n', '함께', lock.split && d.split], ['y', '남녀 따로', lock.split && !d.split]], (v) => { d.split = v === 'y'; splitCourtsOn(d); rd(); })) : null)
       : h('div', { class: 'cz-sec' }, h('b', { class: 'cz-sec-t' }, '토너먼트'),
         setRow('3·4위전', '', seg(d.third ? 'y' : 'n', [['n', '없음'], ['y', '진행']], (v) => { d.third = v === 'y'; rd(); })),
         lock.edit ? null : setRow('대진 배치', '', seg(d.seed, [['random', '무작위'], ['order', '고른 순서']], (v) => { d.seed = v; rd(); }))),
@@ -535,6 +541,7 @@ function wizard(onCreate) {
     const c = { id: uid(), name: d.name.trim(), icon: d.icon || sportIcon(d.name), format: d.format, unit: d.unit, created: Date.now(), legs: d.legs, pts: { ...d.pts }, draw: isL && d.draw, tie: d.scoring === 'wdl' ? 'h2h' : d.tie, third: d.third,
       scoring: d.scoring, target: d.scoring === 'score' && d.useTarget ? d.target : null, sets: d.sets, courts: d.courts, entrants: es, res: {}, out: {}, big: {}, live: {} };
     const ids = es.map((_, i) => i);
+    if (isL && !d.split && d.unit === 'team' && T.gmode === 'sep') { d.split = true; splitCourtsOn(d); c.courts = d.courts; toast('팀을 남녀 따로 짜서 리그와 경기장도 남녀 따로 나눴어요'); }
     if (isL && d.split && d.unit !== 'class') {
       c.split = true; c.mCourts = d.mCourts && d.mCourts < d.courts ? d.mCourts : null;
       const mixed = setDivs(c); c.matches = splitMatches(c);
@@ -757,7 +764,7 @@ function compView(c, redraw) {
       for (let i = 0; i < t.length; i += 2) if (t[i] == null && t[i + 1] == null) return toast('한 경기의 두 자리가 모두 부전승이 될 수는 없어요', true);
       c.slots = t; Object.keys(c.live || {}).forEach((k) => { if (/^t0-/.test(k)) delete c.live[k]; }); upd(); toast('자리를 바꿨어요');
     };
-    const bcard = h('section', { class: 'card' }, h('div', { class: 'cz-ch' }, h('b', null, '대진표'), h('span', { class: 'muted cz-draghint' }, '첫 경기의 이름(또는 부전승 칸)을 끌어서 다른 자리에 놓으면 서로 바뀌어요 · 휴대폰은 길게 누른 뒤 끌기')), h('div', { class: 'cz-scroll' }, bracketEl(c, br, nm, open, null, onSwap)),
+    const bcard = h('section', { class: 'card' }, h('div', { class: 'cz-ch' }, h('b', null, '대진표'), h('span', { class: 'muted cz-draghint' }, '첫 경기의 이름(또는 부전승 칸)을 끌어서 다른 자리에 놓으면 서로 바뀌어요 · 휴대폰은 길게 누른 뒤 끌기')), hScroll(bracketEl(c, br, nm, open, null, onSwap)),
       br.third ? h('div', { class: 'cz-third' }, h('span', { class: 'cz-bname' }, '3·4위전'), bmBox(c, br.third, nm, open)) : null);
     main = bcard;
   }
@@ -802,6 +809,16 @@ function bracketEl(c, br, nm, open, force, onSwap) {
   window.addEventListener('resize', function f() { if (!wrap.isConnected) return window.removeEventListener('resize', f); draw(); });
   if (onSwap) slotDrag(wrap, c, onSwap);
   return wrap;
+}
+/* 넓은 대진표: 가로 스크롤 막대를 화면 맨 아래에 붙여 둠 (대진표 끝까지 내려가지 않아도 됨) */
+function hScroll(inner) {
+  const sc = h('div', { class: 'cz-hs' }, inner), fill = h('div'), bar = h('div', { class: 'cz-hbar' }, fill);
+  sc.addEventListener('scroll', () => { if (Math.abs(bar.scrollLeft - sc.scrollLeft) > 1) bar.scrollLeft = sc.scrollLeft; });
+  bar.addEventListener('scroll', () => { if (Math.abs(sc.scrollLeft - bar.scrollLeft) > 1) sc.scrollLeft = bar.scrollLeft; });
+  const fit = () => { fill.style.width = sc.scrollWidth + 'px'; bar.style.display = sc.scrollWidth > sc.clientWidth + 2 ? '' : 'none'; };
+  if (window.ResizeObserver) { const ro = new ResizeObserver(fit); ro.observe(sc); ro.observe(inner); }
+  requestAnimationFrame(() => requestAnimationFrame(fit));
+  return h('div', { class: 'cz-hwrap' }, sc, bar);
 }
 /* 첫 경기 자리 끌어서 바꾸기 (마우스: 바로 끌기 / 터치: 길게 누른 뒤 끌기). 결과가 있는 경기 줄기는 잠김 */
 function slotDrag(wrap, c, onSwap) {
@@ -976,7 +993,7 @@ function recBracket(c, nm, open, redraw) {
   let m = 'v'; try { m = localStorage.getItem('rec_bmode') || 'v'; } catch (e) { /* 기본 세로 */ }
   return h('div', { class: 'rec-brcard' },
     h('div', { class: 'rec-brtop' }, h('button', { class: 'cz-bmode', 'data-noic': '1', title: '대진표를 가로로 볼지 세로로 볼지 바꿔요', onclick: () => { try { localStorage.setItem('rec_bmode', m === 'v' ? 'h' : 'v'); } catch (e) { /* 저장 안 됨 */ } redraw(); } }, m === 'h' ? '⇄ 가로' : '⇅ 세로')),
-    h('div', { class: 'cz-scroll' }, bracketEl(c, br, nm, open, m)),
+    hScroll(bracketEl(c, br, nm, open, m)),
     br.third ? h('div', { class: 'cz-third big' }, h('span', { class: 'cz-bname' }, '3·4위전'), bmBox(c, br.third, nm, open)) : null,
     h('p', { class: 'muted', style: 'font-size:13px;text-align:center;margin:14px 0 0' }, '파란 테두리 경기를 누르면 결과를 적을 수 있어요.'));
 }
