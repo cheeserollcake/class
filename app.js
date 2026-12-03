@@ -354,21 +354,21 @@ function renderPage() {
 function takeWidthBtn() { return h('span', { class: 'wgrp' }, S._fbtn, S._wbtn); }
 function pageTool(el) { if (S._tools && el) S._tools.insertBefore(el, S._fbtn && S._fbtn.parentNode === S._tools ? S._fbtn : S._wbtn || null); }
 /* 글씨 크기 3단계 (사이트 전체) — 스타일시트의 px 글씨 크기를 배율만큼 키운 규칙을 만들어 붙임 */
-const FS = [1, 1.12, 1.25];
-let fsLv = 0; try { fsLv = Math.max(0, Math.min(2, Number(localStorage.getItem('font_lv')) || 0)); } catch (e) { /* 기본 */ }
+const FS = [1, 1.1, 1.2, 1.3, 1.4], FSK = [1, 2, 3, 4];
+let fsLv = 0; try { fsLv = Math.max(0, Math.min(FS.length - 1, Number(localStorage.getItem('font_lv')) || 0)); } catch (e) { /* 기본 */ }
 let fsBuilt = false;
 function buildFontCss() {
   if (fsBuilt) return; fsBuilt = true;
   const splitSel = (t) => { const out = []; let d = 0, cur = ''; for (const ch of t) { if (ch === '(' || ch === '[') d++; else if (ch === ')' || ch === ']') d--; if (ch === ',' && !d) { out.push(cur.trim()); cur = ''; } else cur += ch; } if (cur.trim()) out.push(cur.trim()); return out; };
   const pre = (sel, k) => { const c = 'html.fs' + k; if (/^:root/.test(sel)) return c + sel.slice(5); if (/^html\b/.test(sel)) return c + sel.slice(4); return c + ' ' + sel; };
-  const css = { 1: [], 2: [] };
+  const css = Object.fromEntries(FSK.map((k) => [k, []]));
   const walk = (rules, wrap) => {
     for (const r of rules) {
       if (r.cssRules && r.conditionText != null && !(r.style)) {
         const kind = r.constructor && /Container/.test(r.constructor.name) ? '@container' : r.constructor && /Supports/.test(r.constructor.name) ? '@supports' : '@media';
-        const inner = { 1: [], 2: [] }; const save = { 1: css[1], 2: css[2] };
-        css[1] = inner[1]; css[2] = inner[2]; walk(r.cssRules, true); css[1] = save[1]; css[2] = save[2];
-        [1, 2].forEach((k) => { if (inner[k].length) css[k].push(`${kind} ${r.conditionText} {${inner[k].join('')}}`); });
+        const inner = Object.fromEntries(FSK.map((k) => [k, []])), save = { ...css };
+        FSK.forEach((k) => { css[k] = inner[k]; }); walk(r.cssRules, true); FSK.forEach((k) => { css[k] = save[k]; });
+        FSK.forEach((k) => { if (inner[k].length) css[k].push(`${kind} ${r.conditionText} {${inner[k].join('')}}`); });
         continue;
       }
       if (!r.style || !r.selectorText) continue;
@@ -376,18 +376,18 @@ function buildFontCss() {
       if (!m) continue;
       const imp = r.style.getPropertyPriority('font-size') ? ' !important' : '';
       const sels = splitSel(r.selectorText);
-      [1, 2].forEach((k) => css[k].push(`${sels.map((x) => pre(x, k)).join(',')}{font-size:${Math.round(+m[1] * FS[k] * 10) / 10}px${imp}}`));
+      FSK.forEach((k) => css[k].push(`${sels.map((x) => pre(x, k)).join(',')}{font-size:${Math.round(+m[1] * FS[k] * 10) / 10}px${imp}}`));
     }
   };
   for (const sh of document.styleSheets) { let rules; try { rules = sh.cssRules; } catch (e) { continue; } if (rules) walk(rules); }
   const st = document.createElement('style'); st.id = 'font-scale';
-  st.textContent = `html.fs1{font-size:${FS[1] * 100}%}html.fs2{font-size:${FS[2] * 100}%}` + css[1].join('') + css[2].join('');
+  st.textContent = FSK.map((k) => `html.fs${k}{font-size:${FS[k] * 100}%}`).join('') + FSK.map((k) => css[k].join('')).join('');
   document.head.append(st);
 }
-function applyFont() { if (fsLv) buildFontCss(); document.documentElement.classList.remove('fs1', 'fs2'); if (fsLv) document.documentElement.classList.add('fs' + fsLv); }
+function applyFont() { if (fsLv) buildFontCss(); document.documentElement.classList.remove(...FSK.map((k) => 'fs' + k)); if (fsLv) document.documentElement.classList.add('fs' + fsLv); }
 function fontBtn() {
-  return h('button', { type: 'button', class: 'fbtn', 'data-noic': '1', title: '글씨 크기 (누를 때마다 커져요: 기본 → 크게 → 더 크게)', onclick: () => {
-    fsLv = (fsLv + 1) % 3; try { localStorage.setItem('font_lv', fsLv); } catch (e) { /* 저장 안 됨 */ }
+  return h('button', { type: 'button', class: 'fbtn', 'data-noic': '1', title: `글씨 크기 ${fsLv + 1}단계 (누를 때마다 커지고, ${FS.length}단계 다음엔 기본으로)`, onclick: () => {
+    fsLv = (fsLv + 1) % FS.length; try { localStorage.setItem('font_lv', fsLv); } catch (e) { /* 저장 안 됨 */ }
     applyFont(); renderPage(); window.dispatchEvent(new Event('resize'));
   } }, h('span', { class: 'fbtn-g' }, '가'), h('sup', null, fsLv + 1));
 }

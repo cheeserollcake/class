@@ -1274,3 +1274,28 @@ body.cz-dragging, body.cz-dragging * { cursor: grabbing !important; user-select:
 .cz-br.h .cz-bcol { min-width: 190px; }
 .cz-br.h.big .cz-bm { width: 214px; }
 .cz-br.h.big .cz-bcol { min-width: 216px; }
+/* 큰 대화상자(대회 만들기 등)는 위쪽에 고정: 내용이 늘어도 화면이 튀지 않게 */
+.overlay:has(> .cz-dlg.wide) { align-items: flex-start; padding-top: 3vh; }
+/* 세로 대진표: 한 줄 카드들이 화면 폭에 맞게 */
+.cz-br.v { width: auto; min-width: min-content; }
+.cz-br.v .cz-bms { gap: 0; }
+.cz-br.v .cz-bcell { flex: 1 1 0; min-width: 150px; padding: 0 3px; }
+.cz-br.v .cz-bm { width: 100%; max-width: 232px; }
+.cz-br.v .cz-bname { position: sticky; left: 6px; align-self: flex-start; padding: 2px 10px; border-radius: 6px; background: #eef2f7; }
+.cz-brs { display: grid; gap: 12px; }
+.rec-brdiv + .rec-brdiv { margin-top: 26px; padding-top: 16px; border-top: 2px dashed var(--line); }
+.rec-brdv { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; } .rec-brdv .cz-badge { font-size: 16px; padding: 3px 10px; }
+.cz-brs { grid-template-columns: minmax(0, 1fr); } .cz-brs > .card, .cz-hwrap, .cz-hs { min-width: 0; }
+.cz-blines { max-width: none; }
+.cz-br.v .cz-bcell { min-width: 122px; padding: 0 2px; }
+.cz-br.v:not(.big) .cz-bm { padding: 7px 5px; }
+.cz-br.v:not(.big) .cz-bl { font-size: 17px; padding: 4px 5px; }
+.cz-br.v:not(.big) .cz-bl .cz-mem { font-size: 13px; }
+/* 켜고 끄기 스위치 */
+.av-head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; } .av-head label { margin: 0 !important; }
+.sw { display: inline-flex; align-items: center; gap: 6px; padding: 0 !important; min-height: 0 !important; background: none !important; font-size: 12px !important; font-weight: 800; color: #6b7280; }
+.sw i { width: 40px; height: 22px; border-radius: 999px; background: #cbd2da; position: relative; transition: background .15s; }
+.sw i::after { content: ''; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: left .15s; }
+.sw.on i { background: var(--primary); } .sw.on i::after { left: 21px; } .sw.on { color: var(--primary); }
+.av-off .chips, .av-off .row, .av-off > .muted { opacity: .45; }
+.av-head label { font-weight: 700; font-size: 13px; }

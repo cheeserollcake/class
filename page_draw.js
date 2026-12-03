@@ -130,7 +130,11 @@ function avoidEditor(key, redraw, label) {
     list.push([x, y]); saveCfgLater(); redraw();
   };
   const seatAv = (S.seat && S.seat.avoid) || [];
-  return h('div', { class: 'field' }, h('label', null, '기피 설정'),
+  // 팀 구성 기피 설정: 켜고 끄기 (끄면 목록은 두고 적용만 안 함)
+  const offKey = key + 'Off', on = !D.cfg[offKey];
+  const sw = key === 'teamAvoid' ? h('button', { type: 'button', class: 'sw' + (on ? ' on' : ''), 'data-noic': '1', role: 'switch', 'aria-checked': String(on), title: on ? '기피 설정을 적용해요 (누르면 끔)' : '기피 설정을 적용하지 않아요 (누르면 켬)',
+    onclick: () => { if (on) D.cfg[offKey] = true; else delete D.cfg[offKey]; saveCfgLater(); redraw(); } }, h('i'), h('span', null, on ? 'ON' : 'OFF')) : null;
+  return h('div', { class: 'field' + (sw && !on ? ' av-off' : '') }, h('div', { class: 'av-head' }, h('label', null, '기피 설정'), sw),
     h('div', { class: 'muted', style: 'margin-bottom:6px' }, label),
     h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, a, h('span', null, '↔'), b, h('button', { class: 'sm', onclick: () => add(a.value, b.value) }, '추가'),
       seatAv.length ? h('button', { class: 'sm ghost', onclick: () => {
@@ -235,7 +239,7 @@ function openCfg(redraw) {
   // 팀 구성: 제목줄을 누르면 비밀번호 → 기피 설정 보이기 (겉보기에는 아무 표시 없음)
   //  기피 설정이 들어 있으면 제목 글자 사이를 한 칸씩 더 띄워서 선생님만 알아볼 수 있게
   const ttl = h('h3', { class: 'dm-title', style: 'margin:0;white-space:pre' });
-  const drawTtl = () => { ttl.textContent = D.sub === 'team' && (D.cfg.teamAvoid || []).length ? '팀  구성  조건' : title; };
+  const drawTtl = () => { ttl.textContent = D.sub === 'team' && !D.cfg.teamAvoidOff && (D.cfg.teamAvoid || []).length ? '팀  구성  조건' : title; };
   drawTtl();
   if (D.sub === 'team') ttl.addEventListener('click', async () => {
     if (D.avoidOpen) { D.avoidOpen = false; return rd(); }
@@ -438,7 +442,7 @@ function layoutTeams(stage, grid, teams, note) {
   setTimeout(relayout, 30);
 }
 function teamRun(redraw, go) {
-  const Tm = D.team, res = makeTeams(Tm.n, Tm.mode, D.cfg.teamAvoid), all = present();
+  const Tm = D.team, res = makeTeams(Tm.n, Tm.mode, D.cfg.teamAvoidOff ? [] : D.cfg.teamAvoid), all = present();
   Tm.last = res;
   const stage = h('div', { class: 'draw-stage team' });
   const title = h('div', { class: 'draw-title' }, '팀을 섞는 중…');
