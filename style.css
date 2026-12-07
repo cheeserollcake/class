@@ -424,7 +424,13 @@ select.cm-pol.neg { color: var(--danger); font-weight: 700; }
 .cm-modal { width: min(760px, 94vw); max-height: 86vh; overflow: auto; }
 .cm-edit-row { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 8px; }
 .cm-edit-row .cm-text { margin-top: 6px; }
-.cm-edit-row select { max-width: 360px; }
+.cm-edit-row { min-width: 0; overflow: hidden; }
+.cm-edit-row .row { justify-content: flex-start; flex-wrap: nowrap; min-width: 0; }
+.cm-edit-row .row > b { flex: 0 0 auto; }
+.cm-edit-row select { flex: 1 1 0; min-width: 0; width: 0; max-width: 100%; text-overflow: ellipsis; }
+.cm-edit-row input[type=date] { flex: 0 0 auto; width: auto; margin: 0; }
+.cm-edit-row .row > button { flex: 0 0 auto; }
+.cm-edit-row .row > div[style*="flex:1"] { flex: 0 0 0; }
 table.roster.cm-table { min-width: 680px; }
 .cm-table td:last-child { width: 1%; white-space: nowrap; padding-left: 4px; }
 .cm-table td.cm-tcell { min-width: 220px; }
