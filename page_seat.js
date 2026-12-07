@@ -1,11 +1,11 @@
-/* 자리 관리: 규칙에 맞춰 무작위 배치 + 두근두근 효과 + 저장/불러오기 */
+/* 자리 관리: 규칙에 맞춰 무작위 배치 + 두근두근 효과 + 직접 배치 + 저장/불러오기 */
 (() => {
 'use strict';
 const APP = window.APP;
 const { S, h, toast, errMsg, clone } = APP;
 
-const SE = { names: null, cur: null, sel: null, token: 0, sound: false, busy: false, loadedName: '' };
-APP.onClear.push(() => { SE.names = null; SE.cur = null; SE.loadedName = ''; });
+const SE = { names: null, cur: null, sel: null, token: 0, sound: false, busy: false, loadedName: '', manual: false, pickStu: null };
+APP.onClear.push(() => { SE.names = null; SE.cur = null; SE.loadedName = ''; SE.manual = false; SE.pickStu = null; });
 let audio = null;
 function thump(v) {
   if (!SE.sound) return;
@@ -190,6 +190,11 @@ function view(redraw) {
     paint(c, asg ? asg[i] : null);
     c.el.addEventListener('click', () => {
       if (SE.busy || !asg || !geo.cells[i]) return;
+      if (SE.manual && SE.pickStu != null) {   // 직접 배치: 고른 학생을 이 자리에 앉힘 (이미 앉은 학생이면 자리를 맞바꾸고, 대기 중이면 앉아 있던 학생이 대기로 감)
+        const who = SE.pickStu, old = asg.indexOf(who), occ = asg[i];
+        asg[i] = who; if (old >= 0 && old !== i) asg[old] = occ;
+        SE.pickStu = null; SE.sel = null; redraw(); return;
+      }
       if (SE.sel == null) { SE.sel = i; c.el.classList.add('sel'); return; }
       if (SE.sel !== i) { [asg[SE.sel], asg[i]] = [asg[i], asg[SE.sel]]; }
       SE.sel = null; redraw();
@@ -268,6 +273,8 @@ function view(redraw) {
 
   const shuffleBtn = h('button', { class: 'primary big', disabled: SE.busy, onclick: async () => {
     if (SE.busy) return;
+    if (SE.manual && asg && asg.some((n) => n != null) && !await uiConfirm('직접 배치한 자리를 지우고 새로 섞을까요? (저장하지 않은 자리는 사라져요)')) return;
+    SE.manual = false; SE.pickStu = null;
     if (SE.cur && (SE.cur.cols !== cfg.cols || SE.cur.rows !== cfg.rows || SE.cur.gw !== cfg.gw || SE.cur.gh !== cfg.gh || SE.cur.cells.join() !== cfg.cells.join())) {
       SE.cur = null; SE.loadedName = ''; redraw(); return toast('저장된 자리와 현재 설정의 모양이 달라 화면을 새로 맞췄어요. 한 번 더 눌러 주세요.');
     }
@@ -282,8 +289,21 @@ function view(redraw) {
       skipBtn.hidden = false;
     } catch (e) { shuffleBtn.disabled = false; toast(errMsg(e), true); }
   } }, SE.cur ? '다시 섞기' : '자리 섞기');
+  const startManual = () => {   // 빈 자리표에서 시작 (고정 자리로 정해 둔 학생은 미리 앉혀 둠)
+    const assign = Array(cfg.cells.length).fill(null), ok = new Set(APP.roster().map((x) => x.num));
+    (cfg.fixed || []).forEach((f) => { if (cfg.cells[f.idx] && ok.has(f.num) && assign[f.idx] == null && !assign.includes(f.num)) assign[f.idx] = f.num; });
+    SE.cur = { cols: cfg.cols, rows: cfg.rows, gw: cfg.gw, gh: cfg.gh, cells: cfg.cells.slice(), teams: (cfg.teams || []).map((t) => ({ name: t.name, cells: t.cells.slice() })), assign, notes: [] };
+    SE.loadedName = '';
+  };
+  const manBtn = h('button', { class: SE.manual ? 'primary' : '', disabled: SE.busy, title: '학생을 눌러 원하는 자리에 직접 앉혀요', onclick: () => {
+    if (SE.busy) return;
+    if (!SE.manual) { if (!SE.cur) startManual(); SE.manual = true; } else SE.manual = false;
+    SE.pickStu = null; SE.sel = null; redraw();
+  } }, SE.manual ? '직접 배치 끝내기' : '직접 배치');
   const skipBtn = h('button', { hidden: !SE.busy, onclick: () => SE.skip && SE.skip() }, '건너뛰기');
   const saveBtn = h('button', { disabled: !asg || SE.busy, onclick: async () => {
+    const missing = APP.roster().filter((s) => !asg.includes(s.num)).length;
+    if (missing && !await uiConfirm(`아직 자리가 없는 학생이 ${missing}명이에요. 이대로 저장할까요?`)) return;
     const name = await askName(SE.loadedName || defaultName()); if (!name) return;
     if (!/^[\w:.\- 가-힣]{1,60}$/.test(name)) return toast('이름에는 글자·숫자·공백·-·. 만 쓸 수 있어요', true);
     if ((SE.names || []).some((x) => x.name === name) && !await uiConfirm(`"${name}"이(가) 이미 있어요. 덮어쓸까요?`)) return;
@@ -311,15 +331,34 @@ function view(redraw) {
       const items = [];
       if (SE.cur && SE.cur.assign) items.push(mk('지금 화면의 자리 (저장 안 한 상태)', '현재 자리', { ...SE.cur, colNames: cfg.colNames }, '현재'));
       names.forEach((x) => { const l = vals[lk(x.name)]; if (l && l.assign) items.push(mk(x.name, x.name, l, '저장된 자리')); });
-      APP.exporter.open({ title: '자리 배치', items, empty: '저장된 자리가 아직 없어요. 자리를 섞은 뒤 "저장"을 눌러 주세요' });
+      APP.exporter.open({ title: '자리 배치', items, empty: '저장된 자리가 아직 없어요. 자리를 배치한 뒤 "저장"을 눌러 주세요' });
     } catch (e) { toast(errMsg(e), true); }
   } }, '내보내기');
   const teamTog = hasT ? h('label', { class: 'muted', style: 'display:inline-flex;gap:6px;align-items:center' }, h('input', { type: 'checkbox', checked: showT, onchange: (e) => { try { localStorage.setItem('seat_team', e.target.checked ? 'on' : 'off'); } catch (x) { /* 저장 안 됨 */ } redraw(); } }), '모둠 표시') : null;
   const sound = h('label', { class: 'muted', style: 'display:inline-flex;gap:6px;align-items:center' }, h('input', { type: 'checkbox', checked: SE.sound, onchange: (e) => { SE.sound = e.target.checked; } }), '두근 소리');
 
+  const manualPanel = () => {
+    if (!SE.manual || !asg) return null;
+    const all = APP.roster().slice().sort((a, b) => Number(a.num) - Number(b.num)), placed = new Set(asg.filter((n) => n != null));
+    const waiting = all.filter((x) => !placed.has(x.num));
+    const chip = (x) => h('button', { type: 'button', class: 'mchip ' + APP.gcls(x.gender) + (SE.pickStu === x.num ? ' on' : ''), onclick: () => {
+      if (SE.sel != null && asg[SE.sel] !== undefined && geo.cells[SE.sel]) { asg[SE.sel] = x.num; SE.sel = null; SE.pickStu = null; return redraw(); }   // 자리를 먼저 눌렀다면 바로 앉힘
+      SE.pickStu = SE.pickStu === x.num ? null : x.num; redraw();
+    } }, `${x.num} ${x.name}`);
+    return h('div', { class: 'card seat-manual' },
+      h('div', { class: 'row gap' }, h('b', null, '직접 배치'), h('span', { class: 'muted' }, `자리에 앉은 학생 ${placed.size} / ${all.length}명`), h('div', { style: 'flex:1' }),
+        h('button', { class: 'sm', onclick: () => { if (SE.sel == null || asg[SE.sel] == null) return toast('비울 자리를 먼저 눌러 주세요', true); asg[SE.sel] = null; SE.sel = null; redraw(); } }, '선택한 자리 비우기'),
+        h('button', { class: 'sm ghost', onclick: async () => { if (!placed.size || !await uiConfirm('앉힌 학생을 모두 자리에서 뺄까요?')) return; asg.fill(null); SE.sel = null; SE.pickStu = null; redraw(); } }, '모두 비우기')),
+      h('div', { class: 'muted', style: 'line-height:1.7;margin:4px 0 8px' }, SE.pickStu != null
+        ? `${(all.find((x) => x.num === SE.pickStu) || {}).name || SE.pickStu + '번'} 학생을 앉힐 자리를 아래 자리표에서 눌러 주세요.`
+        : '① 자리 없는 학생을 누르고 ② 앉힐 자리를 누르면 돼요. 자리표에서 두 자리를 차례로 누르면 서로 바뀌어요. 다 앉힌 뒤 위의 "저장"으로 저장하면 자리 섞기로 만든 자리와 똑같이 불러오기·내보내기를 쓸 수 있어요.'),
+      h('div', { class: 'mchips' }, waiting.length ? waiting.map(chip) : h('span', { class: 'muted' }, '모든 학생이 자리에 앉았어요.')));
+  };
+
   return h('div', null,
     h('div', { class: 'card seat-tools' },
-      h('div', { class: 'row gap' }, shuffleBtn, skipBtn, saveBtn, loadSel, delBtn, exportBtn, teamTog, sound)),
+      h('div', { class: 'row gap' }, shuffleBtn, manBtn, skipBtn, saveBtn, loadSel, delBtn, exportBtn, teamTog, sound)),
+    manualPanel(),
     h('div', { class: 'card seat-view' },
       banner,
       h('div', { class: 'board-front' }, '칠 판'),

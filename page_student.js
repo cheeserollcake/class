@@ -306,7 +306,8 @@ function viewInput(redraw) {
     toneRow.replaceChildren(h('span', { class: 'muted' }, '사건 성격'),
       ...[['', `자동 (${auto})`], ['긍정', '긍정'], ['중립', '중립'], ['부정', '부정']].map(([v, n]) =>
         h('button', { type: 'button', class: 'sm tone-btn' + (ST.tone === v ? ' on' : '') + (v ? ' t-' + v : ''), onclick: () => { ST.tone = v; drawTone(); } }, n)),
-      h('span', { class: 'muted', style: 'font-size:12px' }, '교우관계도에서 긍정적인 사건은 가까운 관계로, 부정적인 사건은 갈등 관계로 반영돼요.'));
+      saveBtn,
+      ...(ST.editId ? [h('button', { onclick: () => { ST.editId = null; ST.text = ''; ST.tone = ''; ST.pairEdit = {}; redraw(); } }, '수정 취소')] : []));
   };
   const ta = h('textarea', { class: 'log-ta', placeholder: '예) 쉬는 시간에 철수와 영희가 블록을 두고 다퉜다. 서로 사과하고 화해함.', value: ST.text, oninput: (e) => { ST.text = e.target.value; upd(); } });
   const saveBtn = h('button', { class: 'primary', onclick: async () => {
@@ -331,9 +332,9 @@ function viewInput(redraw) {
       h('div', { class: 'row gap' }, h('label', { class: 'muted' }, '날짜'), dateIn,
         h('button', { class: 'sm ghost', onclick: () => { ST.date = APP.today(); redraw(); } }, '오늘'),
         ST.editId ? h('span', { class: 'banner', style: 'margin:0;padding:4px 10px' }, '기록을 수정하는 중입니다') : null),
-      ta, chips, warn, toneRow, pairBox,
-      h('div', { class: 'row', style: 'margin-top:10px;justify-content:flex-end' },
-        ST.editId ? h('button', { onclick: () => { ST.editId = null; ST.text = ''; ST.tone = ''; ST.pairEdit = {}; redraw(); } }, '수정 취소') : null, saveBtn)),
+      ta, chips, warn, toneRow,
+      h('div', { class: 'muted tone-note', style: 'font-size:12px;margin-top:4px' }, '교우관계도에서 긍정적인 사건은 가까운 관계로, 부정적인 사건은 갈등 관계로 반영돼요.'),
+      pairBox),
     h('details', { class: 'card fold', open: ST.open.recent ? '' : null, ontoggle: (e) => { ST.open.recent = e.target.open; } }, h('summary', null, h('h3', null, `최근 기록 (${ST.logs.length}건 중 ${recent.length}건)`)),
       recent.length ? recent.map((l) => logItem(l, '', redraw, true)) : h('div', { class: 'muted' }, '아직 기록이 없습니다.')),
     (upd(), null));

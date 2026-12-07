@@ -34,6 +34,17 @@ function saveLater(key, ms) {
     catch (e) { status.textContent = ''; toast(e.message === 'TOOBIG' ? '평어가 너무 많아 저장할 수 없어요. 일부를 지워 주세요.' : errMsg(e), true); }
   }, ms == null ? 600 : ms);
 }
+/* 평어 생성 표: 조합·수정이 생기면 잠시 뒤 자동 저장 */
+const genState = (t) => { CM.genText = t; document.querySelectorAll('.cm-genstate').forEach((e) => { e.textContent = t; e.className = 'cm-genstate ' + (t === '저장 중…' ? 'cm-unsaved' : 'muted'); }); };
+function genSaveLater(key, ms) {
+  CM.dirty[key] = true; genState('저장 중…');
+  clearTimeout(CM.timers['gen:' + key]);
+  CM.timers['gen:' + key] = setTimeout(async () => {
+    const g = CM.kv[key]; if (!g) return;
+    try { g.savedAt = Date.now(); await APP.kvSet(key, g); CM.dirty[key] = false; genState('자동 저장됨'); }
+    catch (e) { genState('저장 실패'); toast(e.message === 'TOOBIG' ? '내용이 너무 길어 저장할 수 없어요.' : errMsg(e), true); }
+  }, ms == null ? 600 : ms);
+}
 const autosize = (ta) => { ta.style.height = 'auto'; ta.style.height = Math.max(38, ta.scrollHeight + 2) + 'px'; };
 const textCell = (row, key) => {
   const ta = h('textarea', { class: 'cm-text', rows: 1, value: row.text || '', placeholder: '평어 내용을 입력하세요', oninput: (e) => { row.text = e.target.value; autosize(ta); saveLater(key); } });
@@ -584,7 +595,7 @@ function genTable(o) {
   const runAll = (n) => {
     const used = new Map(), rows = {}; let reused = 0, short = 0;
     shuffle(R).forEach((st) => { const r = o.one(st.num, n, used); rows[st.num] = { parts: r.parts, why: r.why || [] }; reused += r.reused; if (r.short) short++; });
-    g = CM.kv[key] = { n, rows, savedAt: 0 }; CM.dirty[key] = true;
+    g = CM.kv[key] = { n, rows, savedAt: 0 }; genSaveLater(key);
     CM.lastNote = [reused ? `평어가 부족해 ${reused}개 문장은 다른 학생과 같은 문장을 끝맺음만 바꿔 다시 썼어요.` : '', short ? `${short}명은 정한 문장 수만큼 채우지 못했어요. (이유는 그 학생 평어 아래 빨간 글씨로 보여요)` : ''].filter(Boolean).join(' ');
   };
   if (!g && !o.empty) { runAll(CM.n[nKind]); }
@@ -594,10 +605,6 @@ function genTable(o) {
     if (g && !await uiConfirm(`문장 수를 ${v}개로 바꾸면 모든 학생의 평어를 새로 조합해요. 계속할까요?`)) { e.target.value = n; return; }
     CM.n[nKind] = v; runAll(v); o.redraw();
   } }, Array.from({ length: 6 }, (_, i) => i + 1).filter((v) => v >= (o.minN || 1)).map((v) => h('option', { value: v, selected: v === n }, `${v}문장`)));
-  const saveBtn = h('button', { class: 'primary', disabled: !g, onclick: async () => {
-    try { g.savedAt = Date.now(); await APP.kvSet(key, g); CM.dirty[key] = false; toast('저장했어요'); o.redraw(); }
-    catch (e) { toast(e.message === 'TOOBIG' ? '내용이 너무 길어 저장할 수 없어요.' : errMsg(e), true); }
-  } }, '저장');
   const expBtn = h('button', { disabled: !g, onclick: async () => {
     const rows = [o.exportHead, ...R.map((st) => o.exportRow(st, g.rows[st.num] || { parts: [] }))];
     const title = `${o.title} ${APP.today()}`;
@@ -607,18 +614,18 @@ function genTable(o) {
       toast('구글 드라이브에 저장했어요'); window.open(j.url, '_blank', 'noopener');
     } catch (e) { toast(errMsg(e), true); } finally { expBtn.disabled = false; }
   } }, '구글 스프레드시트로 내보내기');
-  const state = g ? (CM.dirty[key] ? h('span', { class: 'cm-unsaved' }, '저장하지 않은 변경이 있어요') : h('span', { class: 'muted' }, g.savedAt ? '저장됨' : '')) : null;
+  const state = g ? h('span', { class: 'cm-genstate ' + (CM.dirty[key] ? 'cm-unsaved' : 'muted') }, CM.dirty[key] ? '저장 중…' : (g.savedAt ? '자동 저장됨' : '')) : null;
   const top = h('div', { class: 'card' },
     h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, ...o.head, h('span', { class: 'muted' }, '조합할 문장 수'), nSel,
       h('button', { class: 'sm', disabled: !!o.empty, onclick: async () => { if (g && !await uiConfirm('모든 학생의 평어를 새로 조합할까요? (직접 고친 내용도 바뀌어요)')) return; runAll(n); o.redraw(); } }, '전체 다시 조합'),
-      h('div', { style: 'flex:1' }), state, saveBtn, expBtn),
+      h('div', { style: 'flex:1' }), state, expBtn),
     CM.lastNote ? h('div', { class: 'banner warn', style: 'margin:10px 0 0' }, CM.lastNote) : null);
   CM.lastNote = '';
   if (o.empty && !g) return h('div', null, top, h('div', { class: 'card placeholder' }, o.empty));
 
   const rows = R.filter((st) => !o.filter || o.filter(g.rows[st.num])).map((st) => {
     const row = g.rows[st.num] || (g.rows[st.num] = { parts: [] }), text = joinParts(row.parts);
-    const reroll = () => { const r = o.one(st.num, g.n, usedFrom(st.num)); row.parts = r.parts; row.why = r.why || []; CM.dirty[key] = true; o.redraw(); };
+    const reroll = () => { const r = o.one(st.num, g.n, usedFrom(st.num)); row.parts = r.parts; row.why = r.why || []; genSaveLater(key); o.redraw(); };
     return h('tr', { class: APP.gcls(st.gender) },
       h('td', { class: 'cm-act' }, h('button', { class: 'sm ghost', title: '다시 조합', onclick: reroll }, '↻'), h('button', { class: 'sm ghost', title: '직접 고치기', onclick: () => editParts(st, row, o, key) }, '✎')),
       h('td', { class: 'cm-name' }, `${st.num} ${st.name}`),
@@ -631,7 +638,7 @@ function genTable(o) {
     h('div', { class: 'table-wrap' }, h('table', { class: 'roster cm-gentable' },
       h('thead', null, h('tr', null, h('th', null, ''), h('th', null, '학생'), o.extraCol ? h('th', null, o.extraCol[0]) : null, h('th', null, '평어'), h('th', null, '글자'))),
       h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: 5, class: 'muted', style: 'padding:20px' }, '이 날짜의 평어가 들어간 학생이 없어요.'))))),
-    h('div', { class: 'muted', style: 'margin-top:8px' }, '↻ 그 학생만 다시 조합 · ✎ 문장을 직접 삭제·수정·교체 · 고친 뒤에는 오른쪽 위 "저장"을 눌러 주세요.')));
+    h('div', { class: 'muted', style: 'margin-top:8px' }, '↻ 그 학생만 다시 조합 · ✎ 문장을 직접 삭제·수정·교체 · 고치면 자동으로 저장돼요.')));
 }
 
 /* ✎ 문장 직접 고치기 */
@@ -657,7 +664,7 @@ function editParts(st, row, o, key) {
       h('button', { class: 'primary', onclick: () => {
         row.parts = parts.filter((p) => clean(p.text)).map((p) => ({ ...p, text: clean(p.text) })); row.why = [];
         if (o.kind === 'cc') row.parts.sort((a, b) => String(a.date || '9').localeCompare(String(b.date || '9')));
-        CM.dirty[key] = true; close(); o.redraw();
+        genSaveLater(key); close(); o.redraw();
       } }, '적용'))));
   document.body.append(ov);
 }

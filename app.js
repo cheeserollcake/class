@@ -308,8 +308,10 @@ async function go(id) {
   const leaving = S.tab === 'setup' && id !== 'setup';
   const t = TABS.find((x) => x.id === id);
   if (!t) return setHash(true);
-  if (leaving && S.rosterDirty && !await uiConfirm('저장하지 않은 명렬표 변경이 있습니다. 이동할까요?')) return setHash(true);
-  if (leaving && S.seatDraft && S.seatDirty && S.seatDirty() && !await uiConfirm('저장하지 않은 자리 설정 변경이 있어요. 저장하지 않고 이동할까요?')) return setHash(true);
+  if (leaving && S.rosterFlush) await S.rosterFlush();
+  if (leaving && S.seatFlush) await S.seatFlush();
+  if (leaving && S.rosterDirty && !await uiConfirm('저장되지 않은 명렬표 변경이 있습니다(번호를 확인해 주세요). 이동할까요?')) return setHash(true);
+  if (leaving && S.seatDraft && S.seatDirty && S.seatDirty() && !await uiConfirm('저장하지 않은 자리 배치표 변경이 있어요. 저장하지 않고 이동할까요?')) return setHash(true);
   if (t.pw && !S.unlocked) { setHash(true); return askPw(() => go(id)); }
   // 초기 비밀번호(000000)로는 다른 잠긴 메뉴를 쓸 수 없게 → 먼저 바꾸게 함
   if (t.pw && S.defaultPw && !DEMO && !(id === 'setup' && S.setupSub === 'data')) { S.setupSub = 'data'; S.tab = 'setup'; toast('초기 비밀번호(000000)를 먼저 바꿔 주세요'); renderShell(); return; }
@@ -452,7 +454,7 @@ function pageSetup() {
   if (S.setupSub === 'pw') S.setupSub = 'data';
   const wrap = h('div', null,
     S.defaultPw ? h('div', { class: 'banner warn' }, DEMO ? '초기 비밀번호(000000)를 사용 중입니다. "데이터 관리"의 비밀번호 변경에서 바꿔 주세요.' : '안전을 위해 초기 비밀번호(000000)를 먼저 바꿔야 다른 메뉴를 쓸 수 있어요.') : null,
-    h('div', { class: 'tabs' }, subs.map(([id, name]) => h('button', { class: 'tab' + (S.setupSub === id ? ' active' : ''), onclick: () => { S.setupSub = id; renderPage(); } }, name))));
+    h('div', { class: 'tabs' }, subs.map(([id, name]) => h('button', { class: 'tab' + (S.setupSub === id ? ' active' : ''), onclick: async () => { if (S.rosterFlush) await S.rosterFlush(); if (S.seatFlush) await S.seatFlush(); S.setupSub = id; renderPage(); } }, name))));
   wrap.append(S.setupSub === 'roster' ? rosterEditor() : S.setupSub === 'seat' ? seatEditor() : h('div', { class: 'data-page' }, h('div', { class: 'data-top' }, iconEditor(), pwEditor()), dataEditor()));
   return wrap;
 }
@@ -641,11 +643,36 @@ function rowsToRoster(table) {
 }
 const gcls = (g) => (g === '남' ? 'm' : g === '여' ? 'f' : '');
 
+/* 명렬표: 고치면 잠시 뒤 자동 저장 (번호가 잘못되면 저장하지 않고 이유를 보여 줌) */
+let rosterTimer = null;
+const rosterState = (t) => { S.rosterStat = t; document.querySelectorAll('.ros-state').forEach((e) => { e.textContent = t; }); };
+function rosterAuto(ms) {
+  rosterState('저장 중…');
+  clearTimeout(rosterTimer);
+  rosterTimer = setTimeout(rosterFlush, ms == null ? 900 : ms);
+}
+async function rosterFlush() {
+  clearTimeout(rosterTimer); rosterTimer = null;
+  const rows = S.rosterDraft; if (!rows || !S.rosterDirty) return;
+  const out = rows.filter((r) => String(r.name).trim()).map((r) => ({ ...r, name: String(r.name).trim() }));
+  const nums = out.map((r) => Number(r.num));
+  if (nums.some((n) => !Number.isInteger(n) || n < 1)) return rosterState('저장 안 됨 — 번호는 1 이상의 숫자로 입력하세요');
+  if (new Set(nums).size !== nums.length) return rosterState('저장 안 됨 — 번호가 겹치는 학생이 있습니다');
+  out.sort(byNum);
+  const snap = JSON.stringify(rows);
+  try {
+    await api('saveRoster', { rows: out });
+    S.roster = clone(out);
+    if (JSON.stringify(S.rosterDraft) === snap && !rosterTimer) S.rosterDirty = false;
+    rosterState(S.rosterDirty ? '저장 중…' : '자동 저장됨');
+  } catch (e) { rosterState('저장 실패'); toast(errMsg(e), true); }
+}
+S.rosterFlush = rosterFlush;
 function rosterEditor() {
   if (!S.rosterDraft) { S.rosterDraft = clone(S.roster).sort(byNum); S.rosterDirty = false; }
   const rows = S.rosterDraft;
-  const dirty = () => { S.rosterDirty = true; dirtyEl.hidden = false; };
-  const dirtyEl = h('span', { class: 'muted', hidden: !S.rosterDirty }, '저장되지 않은 변경이 있습니다');
+  const dirty = () => { S.rosterDirty = true; rosterAuto(); };
+  const dirtyEl = h('span', { class: 'muted ros-state' }, S.rosterStat || '');
 
   const tbody = h('tbody', null, rows.map((r, i) => {
     const tr = h('tr', { class: gcls(r.gender) });
@@ -670,19 +697,6 @@ function rosterEditor() {
   const table = h('table', { class: 'roster' },
     h('thead', null, h('tr', null, FIELDS.map(([, n]) => h('th', null, n)), h('th', null, ''))), tbody);
 
-  const saveBtn = h('button', { class: 'primary', onclick: async () => {
-    const out = rows.filter((r) => String(r.name).trim()).map((r) => ({ ...r, name: String(r.name).trim() }));
-    const nums = out.map((r) => Number(r.num));
-    if (nums.some((n) => !Number.isInteger(n) || n < 1)) return toast('번호는 1 이상의 숫자로 입력하세요', true);
-    if (new Set(nums).size !== nums.length) return toast('번호가 겹치는 학생이 있습니다', true);
-    out.sort(byNum);
-    saveBtn.disabled = true;
-    try {
-      await api('saveRoster', { rows: out });
-      S.roster = clone(out); S.rosterDraft = clone(out); S.rosterDirty = false;
-      toast('명렬표를 저장했습니다'); renderPage();
-    } catch (e) { toast(errMsg(e), true); saveBtn.disabled = false; }
-  } }, '저장');
 
   /* 엑셀·CSV 파일로 일괄 등록 */
   const upMsg = h('div', { class: 'muted', style: 'margin-top:8px;line-height:1.7' });
@@ -706,11 +720,11 @@ function rosterEditor() {
       h('div', { class: 'radios', style: 'margin:10px 0' },
         h('label', null, h('input', { type: 'radio', name: 'upm', checked: true, onchange: () => { mode.v = 'replace'; } }), '현재 명렬표를 이 내용으로 바꾸기'),
         h('label', null, h('input', { type: 'radio', name: 'upm', onchange: () => { mode.v = 'merge'; } }), '현재 명렬표에 더하기 (번호가 같으면 덮어씀)')),
-      h('div', { class: 'muted' }, '적용 후 "저장" 버튼을 눌러야 확정돼요.'),
+      h('div', { class: 'muted' }, '적용하면 바로 저장돼요.'),
       h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { onclick: close }, '취소'), h('button', { class: 'primary', onclick: () => {
         if (mode.v === 'replace') S.rosterDraft = list;
         else { const m = new Map(S.rosterDraft.map((r) => [Number(r.num), r])); list.forEach((r) => m.set(Number(r.num), r)); S.rosterDraft = [...m.values()].sort((a, b) => Number(a.num) - Number(b.num)); }
-        S.rosterDirty = true; closeUp(); close(); renderPage(); toast(`${list.length}명을 적용했어요. 저장을 눌러 확정하세요`);
+        S.rosterDirty = true; rosterAuto(0); closeUp(); close(); renderPage(); toast(`${list.length}명을 적용했어요`);
       } }, '적용'))));
     document.body.append(ov);
   };
@@ -735,10 +749,10 @@ function rosterEditor() {
   return h('div', null,
     h('div', { class: 'card' },
       h('div', { class: 'row gap' },
-        h('button', { class: 'sm', onclick: () => { rows.push(blankRow((rows.reduce((m, r) => Math.max(m, Number(r.num) || 0), 0)) + 1)); S.rosterDirty = true; renderPage(); } }, '+ 학생 추가'),
+        h('button', { class: 'sm', onclick: () => { rows.push(blankRow((rows.reduce((m, r) => Math.max(m, Number(r.num) || 0), 0)) + 1)); S.rosterDirty = true; rosterAuto(); renderPage(); } }, '+ 학생 추가'),
         h('button', { class: 'sm', onclick: openUpload }, '엑셀·CSV 업로드'),
         h('span', { class: 'legend' }, h('span', null, h('i', { class: 'dot m' }), '남'), h('span', null, h('i', { class: 'dot f' }), '여')),
-        h('div', { style: 'flex:1' }), dirtyEl, saveBtn),
+        h('div', { style: 'flex:1' }), dirtyEl),
       h('div', { class: 'table-wrap' }, table),
       h('div', { class: 'muted', style: 'margin-top:8px' }, '성별을 고르면 줄 색이 자동으로 바뀝니다. 이름 3글자 대신 "철수"처럼 부르는 이름은 "호칭"에 적어 두세요.')));
 }
@@ -772,11 +786,37 @@ function promptTeamName(def) {
     document.body.append(ov); input.focus(); input.select();
   });
 }
+/* 자리 설정: '자리 배치표'(칸 수·사용 칸·자리 바꾸기·줄 이름·짝/모둠 묶음)만 저장 버튼으로 저장하고,
+   나머지(배치 규칙·반복 방지·모둠·고정 자리·기피 설정)는 바꾸는 즉시 자동 저장해요 */
+const GRID_KEYS = ['cols', 'rows', 'cells', 'colNames', 'gw', 'gh'];
+const gridSig = (x) => JSON.stringify(GRID_KEYS.map((k) => (k === 'colNames' ? (x.colNames || []).map((v) => v || '') : x[k])));
+const seatGridDirty = () => !!S.seatDraft && gridSig(S.seatDraft) !== gridSig(S.seat);
+let seatTimer = null;
+const seatState = (t) => { S.seatStat = t; document.querySelectorAll('.seat-state').forEach((e) => { e.textContent = t; }); };
+function seatAuto(ms) {
+  if (!S.seatDraft) return;
+  const p = seatPayload(); if (JSON.stringify(p) === JSON.stringify(S.seat)) return;
+  seatState('저장 중…'); clearTimeout(seatTimer); seatTimer = setTimeout(seatFlush, ms == null ? 700 : ms);
+}
+/* 자리 배치표가 아직 저장 전이면, 칸 번호에 묶인 값(모둠·고정 자리)은 배치표를 저장할 때 함께 저장해요 */
+function seatPayload() {
+  const d = S.seatDraft;
+  if (!seatGridDirty()) return clone(d);
+  return { ...clone(S.seat), mode: d.mode, teamBalance: d.teamBalance, noRepeat: d.noRepeat, avoid: clone(d.avoid) };
+}
+async function seatFlush() {
+  clearTimeout(seatTimer); seatTimer = null;
+  if (!S.seatDraft) return;
+  const p = seatPayload(); if (JSON.stringify(p) === JSON.stringify(S.seat)) return seatState(S.seatStat === '저장 중…' ? '자동 저장됨' : S.seatStat || '');
+  try { await api('saveSeat', { seat: p }); S.seat = clone(p); seatState('자동 저장됨'); }
+  catch (e) { seatState('저장 실패'); toast(errMsg(e), true); }
+}
+S.seatFlush = seatFlush;
 function seatEditor() {
   if (!S.seatDraft) { S.seatDraft = clone(S.seat); S.seatUi = { editMode: 'move', sel: null, pick: null }; }
   const d = S.seatDraft, ui = S.seatUi;
   const stuName = (n) => { const s = S.roster.find((x) => Number(x.num) === Number(n)); return s ? s.name : n + '번'; };
-  const rerender = () => renderPage();
+  const rerender = () => { seatAuto(); renderPage(); };
   const active = d.cells.filter(Boolean).length;
 
   const swap = (a, b) => {
@@ -847,22 +887,21 @@ function seatEditor() {
   const avN = h('input', { class: 'n', type: 'number', min: 1, max: 12, value: 2 });
   const repIn = h('input', { class: 'n', type: 'number', min: 0, max: 20, value: d.noRepeat, onchange: () => { d.noRepeat = Math.max(0, Number(repIn.value) | 0); } });
 
-  // 저장 버튼: 칸마다 하나씩. 어느 것을 눌러도 지금 고친 자리 설정 전체를 저장해요
-  const saveBtns = [];
-  const isDirty = () => JSON.stringify(d) !== JSON.stringify(S.seat);
-  const updSave = () => { const dirty = isDirty(); saveBtns.forEach((b) => { b.disabled = !dirty; b.classList.toggle('primary', dirty); b.textContent = dirty ? '저장' : '저장됨'; }); };
+  // 저장 버튼은 '자리 배치표' 칸에만 하나. 나머지 설정은 바꾸는 즉시 자동 저장돼요
+  const isDirty = seatGridDirty;
+  const updSave = () => { const dirty = isDirty(); seatSave.disabled = !dirty; seatSave.classList.toggle('primary', dirty); seatSave.textContent = dirty ? '배치표 저장' : '배치표 저장됨'; };
   const doSave = async () => {
-    try { await api('saveSeat', { seat: d }); S.seat = clone(d); toast('자리 설정을 저장했습니다'); updSave(); }
+    clearTimeout(seatTimer); seatTimer = null;
+    try { await api('saveSeat', { seat: d }); S.seat = clone(d); toast('자리 배치표를 저장했습니다'); seatState('자동 저장됨'); updSave(); }
     catch (e) { toast(errMsg(e), true); }
   };
-  const mkSave = () => { const b = h('button', { class: 'sm seat-save', 'data-noic': '1', title: '저장해야 자리 관리·뽑기에 반영돼요', onclick: doSave }, '저장'); saveBtns.push(b); return b; };
-  const cardH = (title) => h('div', { class: 'card-h' }, h('h3', null, title), mkSave());
-  const seatSave = mkSave();
+  const seatSave = h('button', { class: 'sm seat-save', 'data-noic': '1', title: '배치표를 바꾼 뒤 눌러야 자리 관리·뽑기에 반영돼요', onclick: doSave }, '배치표 저장');
+  const cardH = (title) => h('div', { class: 'card-h' }, h('h3', null, title));
   S.seatDirty = isDirty;
   const left = h('div', { class: 'card' },
     h('div', { class: 'row gap' },
       h('span', null, '가로'), colsIn, h('span', null, '× 세로'), rowsIn,
-      h('span', { class: 'muted' }, `사용 자리 ${active}개 / 학생 ${S.roster.length}명`), h('div', { style: 'flex:1' }), seatSave),
+      h('span', { class: 'muted' }, `사용 자리 ${active}개 / 학생 ${S.roster.length}명`), h('div', { style: 'flex:1' }), h('span', { class: 'muted seat-state' }, S.seatStat || ''), seatSave),
     active < S.roster.length ? h('div', { class: 'banner warn' }, '사용 자리가 학생 수보다 적습니다.') : null,
     h('div', { class: 'row gap radios' },
       h('label', null, h('input', { type: 'radio', name: 'em', checked: ui.editMode === 'move', onchange: () => { ui.editMode = 'move'; ui.sel = null; rerender(); } }), '자리 이동 (두 자리를 차례로 누르면 서로 바뀜)'),
@@ -915,7 +954,7 @@ function seatEditor() {
 
   if (!S.roster.length) return h('div', { class: 'card placeholder' }, '먼저 "학생 명렬표"를 입력해 주세요.');
   const wrapEl = h('div', { class: 'seat-layout' }, left, right);
-  const later = () => setTimeout(updSave, 0);
+  const later = () => setTimeout(() => { updSave(); seatAuto(); }, 0);
   wrapEl.addEventListener('change', later); wrapEl.addEventListener('input', later);
   updSave();
   return wrapEl;

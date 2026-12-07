@@ -304,7 +304,8 @@ svg text { font-family: Pretendard, 'Pretendard Variable', -apple-system, 'Apple
 .login-links a { color: #64748b; text-decoration: underline; }
 
 /* 누가기록 사건 성격 / 교우관계 4단계 조사 */
-.tone-row { gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.tone-row { gap: 6px; margin-top: 8px; flex-wrap: wrap; align-items: center; }
+.tone-row > .primary { margin-left: 8px; }
 .tone-btn.on { background: #1f2937; color: #fff; border-color: #1f2937; }
 .tone-btn.t-긍정.on { background: #2f6fed; border-color: #2f6fed; }
 .tone-btn.t-부정.on { background: #e5484d; border-color: #e5484d; }
@@ -1315,3 +1316,10 @@ body.cz-dragging, body.cz-dragging * { cursor: grabbing !important; user-select:
 .seat-layout .fixed-mark small { font-size: .62em; font-weight: 700; opacity: .85; }
 .seat-layout .seat.off { font-size: clamp(14px, 2.8cqw, 20px); font-weight: 600; }
 .seat-layout .col-label { font-size: 22px; padding: 6px 2px; }
+
+/* 자리 관리: 직접 배치 */
+.seat-manual .mchips { display: flex; flex-wrap: wrap; gap: 6px; }
+.mchip { border: 1px solid var(--line); border-radius: 16px; padding: 4px 12px; background: var(--surface); cursor: pointer; font-size: 14px; }
+.mchip.m { background: #e8f0ff; }
+.mchip.f { background: #ffeaf1; }
+.mchip.on { background: #1f2937 !important; color: #fff; border-color: #1f2937; }

@@ -70,6 +70,28 @@ async function loadKeys(keys) {
 }
 const saveCfg = () => APP.kvSet('grade:cfg', GR.cfg);
 
+/* ---------- 자동 저장: 입력을 멈추면 잠시 뒤 알아서 저장 (저장 버튼 없음) ---------- */
+const AS = { t: {}, f: {} };
+const saveState = (t) => { GR.saveText = t; document.querySelectorAll('.gr-save').forEach((e) => { e.textContent = t; }); };
+function autoSave(slot, fn, delay) {
+  GR.dirty = true; saveState('저장 중…');
+  clearTimeout(AS.t[slot]); AS.f[slot] = fn;
+  AS.t[slot] = setTimeout(() => flushSlot(slot), delay == null ? 700 : delay);
+}
+async function flushSlot(slot) {
+  const fn = AS.f[slot]; clearTimeout(AS.t[slot]); delete AS.t[slot]; delete AS.f[slot];
+  if (!fn) return;
+  try { await fn(); if (!Object.keys(AS.f).length) { GR.dirty = false; saveState('자동 저장됨'); } }
+  catch (e) {
+    if (e && e.validation) saveState('저장 안 됨 — ' + e.message);
+    else { saveState('저장 실패'); toast(e && e.message === 'TOOBIG' ? '내용이 너무 커서 저장할 수 없어요.' : errMsg(e), true); }
+  }
+}
+const flushAll = () => Promise.all(Object.keys(AS.f).map(flushSlot));
+const bad = (msg) => Object.assign(new Error(msg), { validation: true });
+window.addEventListener('pagehide', () => { flushAll(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushAll(); });
+
 /* 모든 평가를 한 줄로 */
 function assessments() {
   const out = [];
@@ -97,7 +119,7 @@ APP.pages.grade = () => {
   const TW = [['fit', '맞춤'], ['s', '좁게'], ['m', '보통'], ['full', '꽉 차게']];
   wrap.dataset.tw = 'full';
   const drawTabs = () => tabs.replaceChildren(...[['perf', '수행평가 관리'], ['etc', '기타 평가 관리'], ['trend', '성적 추이'], ['view', '성적 조회'], ['cmt', '평어 관리'], ['gen', '평어 생성']].map(([id, n]) =>
-    h('button', { class: 'tab' + (GR.tab === id ? ' active' : ''), onclick: () => { GR.tab = id; drawTabs(); draw(); } }, n)));
+    h('button', { class: 'tab' + (GR.tab === id ? ' active' : ''), onclick: async () => { await flushAll(); GR.tab = id; drawTabs(); draw(); } }, n)));
   APP.pageTool(h('button', { onclick: exportGrades }, '내보내기'));
   const draw = async () => {
     body.replaceChildren(APP.loading());
@@ -155,7 +177,7 @@ function gridNav(wrap) {
   });
   return wrap;
 }
-const dirtyNote = () => (GR.dirty ? h('span', { class: 'muted' }, '저장하지 않은 변경이 있습니다') : null);
+const dirtyNote = () => h('span', { class: 'muted gr-save' }, GR.saveText || '');
 
 /* =====================================================
    수행평가 관리
@@ -168,7 +190,15 @@ async function viewPerf(redraw) {
 
 function perfBase(redraw) {
   const cfg = GR.cfg, labels = cfg.labels, subs = cfg.perf[GR.sem];
-  const dirty = () => { GR.dirty = true; };
+  const checkPerf = () => {
+    for (const sem of ['1', '2']) for (const sb of GR.cfg.perf[sem]) for (const it of sb.items) {
+      const nm = `${sem}학기 ${sb.name || '(과목)'} - ${it.name || '(평가기준)'}`, lb = GR.cfg.labels;
+      if (!(it.max > 0)) throw bad(`${nm}: 만점은 0보다 커야 해요`);
+      if (it.cuts.some((c) => c > it.max)) throw bad(`${nm}: 기준 점수가 만점(${it.max}점)보다 클 수 없어요`);
+      if (!(it.cuts[0] >= it.cuts[1] && it.cuts[1] >= it.cuts[2])) throw bad(`${nm}: 기준 점수는 ${lb[0]} ≥ ${lb[1]} ≥ ${lb[2]} 순서여야 해요`);
+    }
+  };
+  const dirty = () => autoSave('cfg', async () => { checkPerf(); await saveCfg(); });
   const labelRow = h('div', { class: 'row' }, h('span', { class: 'muted' }, '평어 이름'),
     labels.map((l, i) => h('input', { value: l, style: 'width:96px', onchange: (e) => { labels[i] = e.target.value.trim() || l; dirty(); redraw(); } })));
   const cards = subs.map((sb, si) => h('div', { class: 'card' },
@@ -187,15 +217,7 @@ function perfBase(redraw) {
     h('div', { class: 'card' }, labelRow, h('div', { class: 'muted', style: 'margin-top:6px' }, '기준 점수는 만점의 70%·30%·10%로 자동 채워져요. (만점 100점이면 70·30·10점) 직접 고쳐도 됩니다.')),
     cards,
     h('div', { class: 'row' }, h('button', { onclick: () => { subs.push({ id: uid('s'), name: '', items: [{ id: uid('i'), name: '', max: 5, cuts: autoCuts(5) }] }); dirty(); redraw(); } }, '+ 과목 추가'),
-      h('div', { style: 'flex:1' }), dirtyNote(),
-      h('button', { class: 'primary', onclick: async () => {
-        for (const sb of subs) for (const it of sb.items) {
-          const nm = `${sb.name || '(과목)'} - ${it.name || '(평가기준)'}`;
-          if (!(it.max > 0)) return toast(`${nm}: 만점은 0보다 커야 해요`, true);
-          if (it.cuts.some((c) => c > it.max)) return toast(`${nm}: 기준 점수가 만점(${it.max}점)보다 클 수 없어요`, true);
-          if (!(it.cuts[0] >= it.cuts[1] && it.cuts[1] >= it.cuts[2])) return toast(`${nm}: 기준 점수는 ${labels[0]} ≥ ${labels[1]} ≥ ${labels[2]} 순서여야 해요`, true);
-        }
-        try { await saveCfg(); GR.dirty = false; toast('기초작업을 저장했습니다'); redraw(); } catch (e) { toast(errMsg(e), true); } } }, '저장')));
+      h('div', { style: 'flex:1' }), dirtyNote()));
 }
 
 async function perfEval(redraw) {
@@ -205,6 +227,13 @@ async function perfEval(redraw) {
   const key = perfKey(GR.sem, sb.id); await loadKeys([key]);
   const d = GR.data[key], labels = GR.cfg.labels;
   const sel = h('select', { value: sb.id, onchange: (e) => { GR.subId = e.target.value; redraw(); } }, subs.map((s) => h('option', { value: s.id }, s.name || '(이름 없음)')));
+  const sheetOut = () => {
+    const head = ['번호', '이름', ...sb.items.map((i) => `${i.name}(${i.max})`), ...sb.items.map((i) => `${i.name} 평어`)];
+    const body = APP.roster().map((s) => [s.num, s.name, ...sb.items.map((it) => num(d.scores[s.num] && d.scores[s.num][it.id])), ...sb.items.map((it) => { const b = bandIdx(it.cuts, num(d.scores[s.num] && d.scores[s.num][it.id])); return b < 0 ? '' : labels[b]; })]);
+    return exportSheet(`${GR.sem}학기_${sb.name}`, [head, ...body]);
+  };
+  // 입력하면 알아서 저장하고, 입력이 잠잠해지면 구글 시트에도 내보냄
+  const persistPerf = () => { autoSave('perf:' + key, () => APP.kvSet(key, d)); autoSave('xperf:' + key, sheetOut, 5000); };
   const rows = APP.roster().map((s, ri) => {
     const tds = sb.items.map((it, ci) => {
       const chip = h('span', { class: 'lvchip' });
@@ -216,7 +245,7 @@ async function perfEval(redraw) {
         oninput: (e) => {
           const v = e.target.value; d.scores[s.num] = d.scores[s.num] || {};
           if (v === '') delete d.scores[s.num][it.id]; else d.scores[s.num][it.id] = Number(v);
-          inp.classList.toggle('bad', Number(v) > it.max || Number(v) < 0); GR.dirty = true; upd();
+          inp.classList.toggle('bad', Number(v) > it.max || Number(v) < 0); persistPerf(); upd();
         } });
       upd();
       return h('td', { class: 'sc' }, inp, chip);
@@ -225,17 +254,7 @@ async function perfEval(redraw) {
   });
   return h('div', null, semToggle(redraw),
     h('div', { class: 'card' },
-      h('div', { class: 'row gap' }, sel, h('span', { class: 'muted' }, '점수를 입력하면 평어가 자동으로 나와요.'), h('div', { style: 'flex:1' }), dirtyNote(),
-        h('button', { class: 'primary', onclick: async () => {
-          const bad = sb.items.some((it) => APP.roster().some((s) => { const v = num(d.scores[s.num] && d.scores[s.num][it.id]); return v != null && (v > it.max || v < 0); }));
-          if (bad) return toast('만점을 넘거나 0보다 작은 점수가 있습니다', true);
-          try {
-            await APP.kvSet(key, d); GR.dirty = false; toast('점수를 저장했습니다');
-            const head = ['번호', '이름', ...sb.items.map((i) => `${i.name}(${i.max})`), ...sb.items.map((i) => `${i.name} 평어`)];
-            const body = APP.roster().map((s) => [s.num, s.name, ...sb.items.map((it) => num(d.scores[s.num] && d.scores[s.num][it.id])), ...sb.items.map((it) => { const b = bandIdx(it.cuts, num(d.scores[s.num] && d.scores[s.num][it.id])); return b < 0 ? '' : labels[b]; })]);
-            exportSheet(`${GR.sem}학기_${sb.name}`, [head, ...body]);
-          } catch (e) { toast(errMsg(e), true); }
-        } }, '저장')),
+      h('div', { class: 'row gap' }, sel, h('span', { class: 'muted' }, '점수를 입력하면 평어가 자동으로 나와요.'), h('div', { style: 'flex:1' }), dirtyNote()),
       h('div', { class: 'muted', style: 'margin:4px 0 8px' }, '↑↓ 이전·다음 학생, ←→ 같은 학생의 다른 평가로 이동해요.'),
       gridNav(h('div', { class: 'table-wrap' }, h('table', { class: 'roster survey' },
         h('thead', null, h('tr', null, h('th', null, '학생'), sb.items.map((it) => h('th', null, `${it.name || '(기준)'} / ${it.max}점`)))),
@@ -265,12 +284,20 @@ function evalForm(ev, redraw) {
   const isNew = !ev;
   const e = ev || { id: uid('e'), name: '', type: 'score', max: 100, cut: 80, items: [], cols: [{ id: 'c1', name: '1회' }], created: Date.now() };
   const box = h('div', { class: 'card' });
+  const checkEval = () => {
+    if (!e.name.trim()) throw bad('평가 이름을 입력하세요');
+    if (evMax(e) <= 0) throw bad('만점이 0보다 커야 합니다');
+    if (e.cut != null && e.cut > evMax(e)) throw bad(`기준 점수(${e.cut}점)가 만점(${evMax(e)}점)보다 클 수 없어요`);
+    if (e.cut != null && e.cut < 0) throw bad('기준 점수는 0 이상이어야 해요');
+  };
+  // 이미 있는 평가를 고칠 때는 바꾸는 즉시 자동 저장 (새로 만들 때만 '만들기' 버튼)
+  if (!isNew) { const ch = () => autoSave('cfg', async () => { checkEval(); await saveCfg(); }); box.addEventListener('input', ch); box.addEventListener('change', ch); }
   // 만점 ÷ 문항 수 = 모든 문항의 기본 배점
   const equalPts = () => { if (!e.total || !e.items.length) return; const p = e.total / e.items.length; e.items.forEach((it) => { it.pts = Math.round(p * 10000) / 10000; }); };
   const fmtPts = (v) => Math.round((Number(v) || 0) * 100) / 100;
   const draw = () => {
     box.replaceChildren(
-      h('h3', null, isNew ? '새 평가 만들기' : '평가 설정 수정'),
+      h('div', { class: 'row gap' }, h('h3', { style: 'margin:0' }, isNew ? '새 평가 만들기' : '평가 설정 수정'), isNew ? null : h('span', { class: 'muted gr-save' }, GR.saveText || '')),
       e.group === 'base'
         ? h('div', { class: 'field' }, h('label', null, '과목 이름'), h('input', { value: e.sub, placeholder: '예) 국어', style: 'width:100%;max-width:200px', oninput: (x) => { e.sub = x.target.value.trim().slice(0, 12) || e.sub; e.name = `기초학력평가 ${e.sub}`; } }),
           h('div', { class: 'muted', style: 'margin-top:4px' }, '기초학력평가는 기본 평가라서 삭제할 수 없어요. 과목 이름만 바꿀 수 있어요.'))
@@ -292,19 +319,16 @@ function evalForm(ev, redraw) {
             h('input', { type: 'number', step: 'any', value: fmtPts(it.pts), title: '배점', oninput: (x) => { it.pts = num(x.target.value) || 0; e.total = Math.round(e.items.reduce((a, q) => a + (Number(q.pts) || 0), 0) * 100) / 100; } }))))),
       h('div', { class: 'field' }, h('label', null, '기준 점수 (이 점수 이상이면 "기준 도달")'), h('input', { type: 'number', step: 'any', class: 'n', value: e.cut == null ? '' : e.cut, onchange: (x) => { e.cut = num(x.target.value); } })),
       h('div', { class: 'row', style: 'justify-content:flex-end' },
-        h('button', { onclick: () => { GR.creating = false; GR.editing = false; redraw(); } }, '취소'),
+        isNew ? h('button', { onclick: () => { GR.creating = false; GR.editing = false; redraw(); } }, '취소') : null,
         !isNew && !e.fixed ? h('button', { class: 'danger', onclick: async () => {
           if (!await uiConfirm(`"${e.name}" 평가를 삭제할까요? 입력한 점수도 사라집니다.`)) return;
           try { GR.cfg.evals = GR.cfg.evals.filter((x) => x.id !== e.id); await saveCfg(); await APP.kvDel(evalKey(e.id)); delete GR.data[evalKey(e.id)]; GR.evalId = null; GR.editing = false; redraw(); } catch (x) { toast(errMsg(x), true); }
         } }, '평가 삭제') : null,
         h('button', { class: 'primary', onclick: async () => {
-          if (!e.name.trim()) return toast('평가 이름을 입력하세요', true);
-          if (evMax(e) <= 0) return toast('만점이 0보다 커야 합니다', true);
-          if (e.cut != null && e.cut > evMax(e)) return toast(`기준 점수(${e.cut}점)가 만점(${evMax(e)}점)보다 클 수 없어요. 기준 점수를 고쳐 주세요.`, true);
-          if (e.cut != null && e.cut < 0) return toast('기준 점수는 0 이상이어야 해요', true);
+          try { checkEval(); } catch (x) { return toast(x.message, true); }
           if (isNew) GR.cfg.evals.push(e);
-          try { await saveCfg(); GR.evalId = e.id; GR.creating = false; GR.editing = false; toast('평가를 저장했습니다'); redraw(); } catch (x) { toast(errMsg(x), true); }
-        } }, '저장')));
+          try { await flushAll(); await saveCfg(); GR.evalId = e.id; GR.creating = false; GR.editing = false; if (isNew) toast('평가를 만들었습니다'); redraw(); } catch (x) { toast(errMsg(x), true); }
+        } }, isNew ? '만들기' : '완료')));
   };
   draw();
   return box;
@@ -316,6 +340,14 @@ async function evalEntry(ev, redraw) {
   const max = evMax(ev), roster = APP.roster();
   const cols = ev.type === 'score' ? colsOf(ev) : [];
   if (ev.type === 'score') { if (!ev.cols || !ev.cols.length) ev.cols = cols; roster.forEach((s) => { if (typeof d.scores[s.num] === 'number') d.scores[s.num] = { c1: d.scores[s.num] }; }); }
+  const sheetOut = () => {
+    const hd = ['번호', '이름', ...evalCols(ev), ev.type === 'score' ? '평균' : '총점', ev.cut != null ? '기준 도달' : ''];
+    const body = roster.map((s) => { const t = evalTotal(ev, d, s.num); return [s.num, s.name, ...evalCells(ev, d, s.num), t == null ? '' : Math.round(t * 10) / 10, ev.cut != null && t != null ? (t >= ev.cut ? '도달' : '미도달') : '']; });
+    const answerRow = ev.type === 'answers' ? [['', '정답', ...ev.items.map((i) => i.ans), max, '']] : [];
+    return exportSheet(ev.name, [hd, ...answerRow, ...body]);
+  };
+  // 입력하면 알아서 저장하고, 입력이 잠잠해지면 구글 시트에도 내보냄
+  const persistEval = () => { autoSave('eval:' + key, () => APP.kvSet(key, d)); autoSave('xeval:' + key, sheetOut, 5000); };
   const stats = h('div', { class: 'row muted', style: 'margin-bottom:10px' });
   const upStats = () => {
     const vals = roster.map((s) => evalTotal(ev, d, s.num)).filter((v) => v != null);
@@ -336,11 +368,11 @@ async function evalEntry(ev, redraw) {
           const v = e.target.value, o = (d.scores[s.num] = typeof d.scores[s.num] === 'object' && d.scores[s.num] ? d.scores[s.num] : {});
           if (v === '') delete o[c.id]; else o[c.id] = Number(v);
           if (!Object.keys(o).length) delete d.scores[s.num];
-          e.target.classList.toggle('bad', Number(v) > max || Number(v) < 0); GR.dirty = true; upd(); } })); });
+          e.target.classList.toggle('bad', Number(v) > max || Number(v) < 0); persistEval(); upd(); } })); });
     } else {
       cells = ev.items.map((it, i) => {
         const inp = h('input', { class: 'ans gcell', 'data-r': ri, 'data-c': i, value: (d.answers[s.num] || [])[i] || '', oninput: (e) => {
-          const arr = (d.answers[s.num] = d.answers[s.num] || []); arr[i] = e.target.value; GR.dirty = true; mark(); upd(); } });
+          const arr = (d.answers[s.num] = d.answers[s.num] || []); arr[i] = e.target.value; persistEval(); mark(); upd(); } });
         const mark = () => { const r = norm(inp.value); inp.classList.toggle('ok', r !== '' && r === norm(it.ans)); inp.classList.toggle('no', r !== '' && r !== norm(it.ans)); };
         mark(); return h('td', null, inp);
       });
@@ -367,7 +399,7 @@ async function evalEntry(ev, redraw) {
     ev.type === 'score' ? [cols.map(colHead), h('th', null, h('button', { class: 'sm', onclick: addCol }, '+ 열 추가'))] : ev.items.map((it, i) => h('th', { title: `정답 ${it.ans} / ${Math.round(it.pts * 100) / 100}점` }, i + 1)),
     h('th', null, ev.type === 'score' ? '평균' : '총점'), h('th', null, ev.cut != null ? `기준 ${ev.cut}점` : '결과'));
   const subTabs = ev.group === 'base' ? h('div', { class: 'tabs', style: 'margin-bottom:10px' }, GR.cfg.evals.filter((x) => x.group === 'base').map((x) =>
-    h('button', { class: 'tab' + (x.id === ev.id ? ' active' : ''), onclick: async () => { if (GR.dirty && !await uiConfirm('저장하지 않은 입력이 있어요. 다른 과목으로 갈까요?')) return; GR.dirty = false; GR.evalId = x.id; redraw(); } }, x.sub))) : null;
+    h('button', { class: 'tab' + (x.id === ev.id ? ' active' : ''), onclick: async () => { await flushAll(); GR.evalId = x.id; redraw(); } }, x.sub))) : null;
   const delBtn = ev.fixed ? null : h('button', { class: 'sm danger', onclick: async () => {
     if (!await uiConfirm(`"${ev.name}" 평가를 삭제할까요? 입력한 점수도 모두 사라져요.`)) return;
     try { GR.cfg.evals = GR.cfg.evals.filter((x) => x.id !== ev.id); await saveCfg(); await APP.kvDel(key); delete GR.data[key]; GR.evalId = null; GR.dirty = false; toast('평가를 삭제했어요'); redraw(); } catch (x) { toast(errMsg(x), true); }
@@ -375,17 +407,7 @@ async function evalEntry(ev, redraw) {
   const pdfBtn = ev.type === 'answers' ? h('button', { class: 'sm', onclick: () => pdfGrade(ev, d, key, redraw) }, '📄 PDF로 정답·답안 불러오기') : null;
   return h('div', { class: 'card' }, subTabs,
     h('div', { class: 'row gap' }, h('b', null, ev.name), h('span', { class: 'muted' }, `${ev.type === 'score' ? `점수 직접 입력 · 한 회 만점 ${max}점` : `문항 응답 입력(자동 채점) · 만점 ${max}점`}`),
-      h('div', { style: 'flex:1' }), dirtyNote(), pdfBtn, h('button', { class: 'sm', onclick: () => { GR.editing = true; redraw(); } }, '설정 수정'), delBtn,
-      h('button', { class: 'primary', onclick: async () => {
-        if (ev.type === 'score' && roster.some((s) => Object.values(rowOf(d, s.num)).some((v) => v > max || v < 0))) return toast('만점을 넘거나 0보다 작은 점수가 있습니다', true);
-        try {
-          await APP.kvSet(key, d); GR.dirty = false; toast('저장했습니다');
-          const hd = ['번호', '이름', ...evalCols(ev), ev.type === 'score' ? '평균' : '총점', ev.cut != null ? '기준 도달' : ''];
-          const body = roster.map((s) => { const t = evalTotal(ev, d, s.num); return [s.num, s.name, ...evalCells(ev, d, s.num), t == null ? '' : Math.round(t * 10) / 10, ev.cut != null && t != null ? (t >= ev.cut ? '도달' : '미도달') : '']; });
-          const answerRow = ev.type === 'answers' ? [['', '정답', ...ev.items.map((i) => i.ans), max, '']] : [];
-          exportSheet(ev.name, [hd, ...answerRow, ...body]);
-        } catch (e) { toast(errMsg(e), true); }
-      } }, '저장')),
+      h('div', { style: 'flex:1' }), dirtyNote(), pdfBtn, h('button', { class: 'sm', onclick: async () => { await flushAll(); GR.editing = true; redraw(); } }, '설정 수정'), delBtn),
     stats,
     h('div', { class: 'muted', style: 'margin:-4px 0 8px' }, ev.type === 'answers' ? '←→ 옆 문항, ↑↓ 위아래 학생으로 이동해요. (Tab도 됩니다)' : '↑↓ 이전·다음 학생, ←→ 옆 열로 이동해요. 열 제목을 누르면 잠금/풀림, ✎로 이름 바꾸기. 열을 새로 만들면 앞의 열은 잠겨요.'),
     gridNav(h('div', { class: 'table-wrap' }, h('table', { class: 'roster survey' }, h('thead', null, head), h('tbody', null, rows)))));
