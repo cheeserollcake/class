@@ -969,15 +969,31 @@ function seatEditor() {
    ===================================================== */
 let saveTimers = {};
 const subPer = () => { try { const v = Number(localStorage.getItem('sub_per')); return v >= 1 && v <= 4 ? v : 0; } catch (e) { return 0; } };
+const boardPending = {};
 function queueBoardSave(b) {
-  S.saveText = '저장 중…'; updSave();
+  S.saveText = '저장 중…'; updSave(); boardPending[b.id] = true;
   clearTimeout(saveTimers[b.id]);
   saveTimers[b.id] = setTimeout(async () => {
-    try { await api('saveBoard', { board: b }); S.saveText = '저장됨'; }
+    try { await api('saveBoard', { board: b }); S.saveText = '저장됨'; delete boardPending[b.id]; }
     catch (e) { S.saveText = '저장 실패'; toast(errMsg(e), true); }
     updSave();
   }, 700);
 }
+/* 창을 떠났다 돌아오면(10초 이상) 다른 창에서 바뀐 내용을 다시 받아 옴: 학급보드판·제출확인 + 각 페이지가 들고 있던 자료 */
+let retAt = 0;
+const APP_REFRESH = [];
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'hidden') { retAt = Date.now(); return; }
+  if (!retAt || Date.now() - retAt < 10000 || !S.token || S.refreshing) return;
+  retAt = 0; S.refreshing = true;
+  try {
+    if (Object.keys(boardPending).length || S.rosterDirty) return;   // 저장 안 된 입력이 있으면 건드리지 않음
+    await flushPending();
+    for (const f of APP_REFRESH) { try { await f(); } catch (e) { /* 다음에 */ } }
+    const j = await api('load'); S.boards = j.boards || []; if (!S.boards.some((b) => b.id === S.curBoard)) S.curBoard = S.boards.length ? S.boards[0].id : null;
+    renderPage();
+  } catch (e) { /* 다음에 */ } finally { S.refreshing = false; }
+});
 function updSave() { const el = $('#saveState'); if (el) el.textContent = S.saveText; }
 
 let relayoutSub = null;
@@ -1132,7 +1148,7 @@ function subSettings() {
       h('button', { class: 'primary', onclick: async () => {
         S.subCfg = c; try { localStorage.setItem('sub_cfg', JSON.stringify(c)); } catch (e) { /* 저장 안 됨 */ }
         close(); renderPage();
-        try { await api('kvSet', { key: 'submit:cfg', value: JSON.stringify(c) }); } catch (e) { /* 이 기기에는 저장됨 */ }
+        try { await api('kvSet', { key: 'submit:cfg', value: JSON.stringify(c) }); } catch (e) { toast('이 기기에는 저장했지만 다른 기기와 공유하는 저장은 실패했어요. ' + errMsg(e), true); }
       } }, '적용'))));
   document.body.append(ov);
 }
@@ -1145,7 +1161,29 @@ const PART = 40000, PMARK = '\u0001PARTS:';
 const partKey = (k, i) => k + '::p' + i;
 const isPartKey = (k) => /::p\d+$/.test(k);
 const partCnt = {};   // 이번에 알게 된 조각 수 (줄어들면 남은 조각 지우기용)
+/* ---- 여러 창·기기에서 같은 자료를 고칠 때: 저장하기 전에 서버의 최신 값과 '3자 합치기' ----
+   BASE = 이 창이 마지막으로 읽거나 쓴 값. 내가 고친 칸은 내 것, 내가 안 고친 칸은 다른 창에서 고친 것을 따라감. */
+const BASE = {};
+const sameJ = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+function merge3(base, mine, theirs) {
+  if (sameJ(mine, base)) return theirs === undefined ? mine : theirs;   // 내가 안 고친 부분
+  if (sameJ(theirs, base)) return mine;                                  // 다른 창이 안 고친 부분
+  if (isObj(mine) && isObj(theirs) && (isObj(base) || base === undefined)) {
+    const out = {};
+    new Set([...Object.keys(mine), ...Object.keys(theirs), ...Object.keys(base || {})]).forEach((k) => {
+      const v = merge3(base ? base[k] : undefined, mine[k], theirs[k]); if (v !== undefined) out[k] = v;
+    });
+    return out;
+  }
+  return mine;   // 같은 칸을 둘 다 고쳤으면 지금 저장하는 쪽
+}
 async function kvGet(keys) {
+  const o = await kvRead(keys);
+  keys.forEach((k) => { BASE[k] = o[k] == null ? null : JSON.stringify(o[k]); });
+  return o;
+}
+async function kvRead(keys) {
   const j = await api('kvGet', { keys });
   const raw = {}; keys.forEach((k) => { raw[k] = j.values[k]; });
   const need = [];
@@ -1157,7 +1195,17 @@ async function kvGet(keys) {
   const o = {}; keys.forEach((k) => { try { o[k] = raw[k] == null || raw[k] === '' ? null : JSON.parse(raw[k]); } catch (e) { o[k] = null; } }); return o;
 }
 async function kvSet(key, obj) {
+  if (isObj(obj) && Object.prototype.hasOwnProperty.call(BASE, key)) {
+    try {
+      const t = (await kvRead([key]))[key], base = BASE[key] == null ? undefined : JSON.parse(BASE[key]);
+      if (t != null && !sameJ(t, base)) {
+        const m = merge3(base, obj, t);
+        if (!sameJ(m, obj)) { Object.keys(obj).forEach((k) => { delete obj[k]; }); Object.assign(obj, m); }
+      }
+    } catch (e) { /* 최신 값을 못 읽으면 그대로 저장 */ }
+  }
   const s = typeof obj === 'string' ? obj : JSON.stringify(obj);
+  BASE[key] = s;
   const old = partCnt[key] || 0;
   if (s.length <= PART) {
     await api('kvSet', { key, value: s });
@@ -1174,7 +1222,7 @@ async function kvSet(key, obj) {
   return { ok: true };
 }
 async function kvDel(key) {
-  const r = await api('kvDel', { key });
+  const r = await api('kvDel', { key }); delete BASE[key];
   for (let i = 0; i < (partCnt[key] || 0); i++) await api('kvDel', { key: partKey(key, i) }).catch(() => {});
   partCnt[key] = 0; return r;
 }
@@ -1182,7 +1230,7 @@ const APP = window.APP = {
   S, h, $, api, toast, errMsg, clone, byNum, ERR, gcls, DEMO, splitSents,
   pages: {}, onLock: [], onClear: [], clearPlan, subDisplayName: (st) => subDisplayName(st), byNum, queueBoardSave: (b) => queueBoardSave(b),
   renderPage: () => renderPage(), go: (id) => go(id), pageTool: (el) => pageTool(el), takeWidthBtn: () => takeWidthBtn(),
-  kvGet, kvSet, kvDel,
+  kvGet, kvSet, kvDel, onRefresh: (f) => APP_REFRESH.push(f),
   kvList: async (prefix) => (await api('kvList', { prefix })).keys.filter((x) => !isPartKey(x.key)),
   today: () => new Date().toLocaleDateString('sv-SE'),
   roster: () => S.roster.slice().sort(byNum),

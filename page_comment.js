@@ -11,6 +11,7 @@ const GR = () => APP.gradeCore.GR;
 const CM = { sub: 'subj', gsub: 'subj', kv: {}, timers: {}, n: { subj: 3, cc: 3, beh: 3 }, subjF: '', ccF: '', behF: '', genSubj: null, genCC: null, ccDate: '', dirty: {} };
 APP.onLock.push(() => { CM.kv = {}; CM.dirty = {}; });
 APP.onClear.push(() => { CM.kv = {}; CM.dirty = {}; });
+APP.onRefresh(async () => { if (!Object.keys(CM.dirty).some((k) => CM.dirty[k])) CM.kv = {}; });   // 저장 안 된 평어가 없을 때만 다시 받음
 
 const sem = () => GR().sem;
 const K = {

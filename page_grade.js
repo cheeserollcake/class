@@ -8,6 +8,7 @@ const curSem = () => { const m = new Date().getMonth() + 1; return m >= 2 && m <
 const GR = { cfg: null, data: {}, tab: 'perf', ptab: 'base', sem: curSem(), subId: null, evalId: null, dirty: false,
   creating: false, editing: false, tmode: 'student', tStu: null, tAsm: null, tSel: null, vStu: null, vSel: null, vDetail: true };
 APP.onLock.push(() => { GR.cfg = null; GR.data = {}; GR.dirty = false; });
+APP.onRefresh(async () => { if (typeof flushAll === 'function') await flushAll(); GR.cfg = null; GR.data = {}; });   // 다른 창에서 바뀐 성적 자료를 다시 받기 위해
 
 const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 const defCfg = () => ({ labels: ['매우잘함', '잘함', '보통', '노력요함'], perf: { '1': [], '2': [] }, evals: [] });

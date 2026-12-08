@@ -1331,3 +1331,13 @@ body.cz-dragging, body.cz-dragging * { cursor: grabbing !important; user-select:
 .cm-datechips .chip { padding: 3px 10px; font-size: 13px; }
 
 .cz-cchip.missing { opacity: .65; border-style: dashed; }
+
+/* 3·4위전: 준결승 두 경기 사이 가운데 (선 없음) */
+.cz-bms { position: relative; }
+.cz-bms.has-third { gap: 140px; }
+.cz-br.big .cz-bms.has-third { gap: 180px; }
+.cz-br.v .cz-bms.has-third, .cz-br.v.big .cz-bms.has-third { gap: 300px; }
+.cz-bthird { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; z-index: 2; }
+.cz-br .cz-bthird .cz-bname, .cz-br.v.big .cz-bthird .cz-bname { position: static; align-self: center; background: transparent; margin-bottom: 6px; }
+.cz-bthird .cz-bm { width: 232px; }
+.cz-br.big .cz-bthird .cz-bm { width: 250px; max-width: none; }

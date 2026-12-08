@@ -6,6 +6,7 @@ const { h, toast, errMsg } = APP;
 
 const C = { index: null, cache: {}, cur: null, pend: false, cv: false, bmode: 'h', missing: new Set(), seen: null, deleted: new Set(), unsaved: null };
 APP.onClear.push(() => { C.index = null; C.cache = {}; C.cur = null; C.missing = new Set(); C.seen = null; C.deleted = new Set(); C.unsaved = null; });
+APP.onRefresh(async () => { if (typeof flushContest === 'function') await flushContest(); C.index = null; C.cache = {}; });
 try { const p = JSON.parse(localStorage.getItem('contest_view') || '{}'); C.pend = !!p.pend; C.cv = !!p.cv; C.bmode = p.bmode || 'h'; } catch (e) { /* 기본 */ }
 const saveView = () => { try { localStorage.setItem('contest_view', JSON.stringify({ pend: C.pend, cv: C.cv, bmode: C.bmode })); } catch (e) { /* 저장 안 됨 */ } };
 
@@ -841,8 +842,7 @@ function compView(c, redraw) {
     main = h('div', { class: 'cz-brs' }, brs.map((b, k) => h('section', { class: 'card' },
       h('div', { class: 'cz-ch' }, h('b', null, b.dv ? h('span', { class: 'cz-badge dv-' + b.dv, style: 'margin-right:6px;font-size:15px' }, DIVN[b.dv]) : null, '대진표', b.dv && b.final.w != null ? h('span', { class: 'cz-champtag', style: 'margin-left:8px' }, `우승 · ${nm(b.final.w)}`) : null),
         k === 0 ? h('span', { class: 'muted cz-draghint' }, '첫 경기의 이름(또는 부전승 칸)을 끌어서 다른 자리에 놓으면 서로 바뀌어요 · 휴대폰은 길게 누른 뒤 끌기') : null),
-      hScroll(bracketEl(c, b, nm, open, null, onSwap(b.dv))),
-      b.third ? h('div', { class: 'cz-third' }, h('span', { class: 'cz-bname' }, '3·4위전'), bmBox(c, b.third, nm, open)) : null)));
+      hScroll(bracketEl(c, b, nm, open, null, onSwap(b.dv))))));
   }
   return h('div', { class: 'cz-view' }, head, ent, main);
 }
@@ -860,7 +860,11 @@ function bmBox(c, x, nm, open) {
 function bracketEl(c, br, nm, open, force, onSwap) {
   const vert = force ? force === 'v' : C.bmode === 'v';
   const wrap = h('div', { class: 'cz-br ' + (vert ? 'v' : 'h') + (force ? ' big' : '') });
-  const cols = br.rounds.map((ms, r) => h('div', { class: 'cz-bcol' }, h('span', { class: 'cz-bname' }, ms[0].name), h('div', { class: 'cz-bms' }, ms.map((x) => h('div', { class: 'cz-bcell' }, bmBox(c, x, nm, open), r === br.rounds.length - 1 && x.w != null ? h('span', { class: 'cz-champtag' }, `우승 · ${nm(x.w)}`) : null)))));
+  // 3·4위전 카드는 준결승 두 경기 사이에 놓음 (선으로 잇지 않음)
+  const semi = br.third && br.rounds.length >= 2 ? br.rounds.length - 2 : -1;
+  const cols = br.rounds.map((ms, r) => h('div', { class: 'cz-bcol' }, h('span', { class: 'cz-bname' }, ms[0].name), h('div', { class: 'cz-bms' + (r === semi ? ' has-third' : '') },
+    ms.map((x) => h('div', { class: 'cz-bcell' }, bmBox(c, x, nm, open), r === br.rounds.length - 1 && x.w != null ? h('span', { class: 'cz-champtag' }, `우승 · ${nm(x.w)}`) : null)),
+    r === semi ? h('div', { class: 'cz-bthird' }, h('span', { class: 'cz-bname' }, '3·4위전'), bmBox(c, br.third, nm, open)) : null)));
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('class', 'cz-blines');
   wrap.append(svg, ...cols);
   const draw = () => {
@@ -1073,8 +1077,7 @@ function recBracket(c, nm, open, redraw) {
     h('div', { class: 'rec-brtop' }, h('button', { class: 'cz-bmode', 'data-noic': '1', title: '대진표를 가로로 볼지 세로로 볼지 바꿔요', onclick: () => { try { localStorage.setItem('rec_bmode', m === 'v' ? 'h' : 'v'); } catch (e) { /* 저장 안 됨 */ } redraw(); } }, m === 'h' ? '⇄ 가로' : '⇅ 세로')),
     brs.map((br) => h('div', { class: 'rec-brdiv' },
       br.dv ? h('div', { class: 'rec-brdv' }, h('span', { class: 'cz-badge dv-' + br.dv }, DIVN[br.dv]), br.final.w != null ? h('span', { class: 'cz-champtag' }, `우승 · ${nm(br.final.w)}`) : null) : null,
-      hScroll(bracketEl(c, br, nm, open, m)),
-      br.third ? h('div', { class: 'cz-third big' }, h('span', { class: 'cz-bname' }, '3·4위전'), bmBox(c, br.third, nm, open)) : null)),
+      hScroll(bracketEl(c, br, nm, open, m)))),
     h('p', { class: 'muted', style: 'font-size:13px;text-align:center;margin:14px 0 0' }, '파란 테두리 경기를 누르면 결과를 적을 수 있어요.'));
 }
 /* 새로고침해도 기록 모드가 풀리지 않게 */
