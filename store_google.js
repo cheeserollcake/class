@@ -149,18 +149,32 @@ function ensure(fresh) {
 
 /* ---------------- 탭 읽기/쓰기 ---------------- */
 const rowNo = (i) => i + 2;
+/* 같은 이름(키)의 줄이 시트에 둘 이상 생기면(창 두 개가 동시에 만들 때) 읽는 쪽과 쓰는 쪽이 서로 다른 줄을 보게 돼요.
+   → 쓸 때: 첫 줄에 쓰고 나머지 중복 줄은 지움 / 지울 때: 같은 이름의 줄을 모두 지움 / 읽을 때: 가장 최근에 쓴 줄을 씀 */
+async function deleteRowsAt(k, idxs) {
+  const desc = idxs.slice().sort((a, b) => b - a);   // 아래 줄부터 지워야 위 줄 번호가 안 밀림
+  await gf(`${SHEETS}/${ssId}:batchUpdate`, jsonOpt('POST', { requests: desc.map((i) => ({ deleteDimension: { range: { sheetId: sheetIds[T[k].name], dimension: 'ROWS', startIndex: i + 1, endIndex: i + 2 } } })) }));
+  desc.forEach((i) => rows[k].splice(i, 1));
+}
 const upsert = (k, keyCol, row) => enqueue(async () => {
   await readTab(k);
-  let i = rows[k].findIndex((r) => r[keyCol] === row[keyCol]);
-  if (i < 0) { i = rows[k].length; rows[k].push(row); } else rows[k][i] = row;
+  const idx = []; rows[k].forEach((r, n) => { if (r[keyCol] === row[keyCol]) idx.push(n); });
+  let i = idx.length ? idx[0] : rows[k].length;
+  if (!idx.length) rows[k].push(row); else rows[k][i] = row;
   await gf(`${SHEETS}/${ssId}/values/${A(T[k].name, 'A' + rowNo(i))}?valueInputOption=RAW`, jsonOpt('PUT', { values: [row] }));
+  if (idx.length > 1) await deleteRowsAt(k, idx.slice(1));
 });
 const removeRow = (k, keyCol, key) => enqueue(async () => {
   await readTab(k);
-  const i = rows[k].findIndex((r) => r[keyCol] === key); if (i < 0) return;
-  rows[k].splice(i, 1);
-  await gf(`${SHEETS}/${ssId}:batchUpdate`, jsonOpt('POST', { requests: [{ deleteDimension: { range: { sheetId: sheetIds[T[k].name], dimension: 'ROWS', startIndex: i + 1, endIndex: i + 2 } } }] }));
+  const idx = []; rows[k].forEach((r, n) => { if (r[keyCol] === key) idx.push(n); });
+  if (idx.length) await deleteRowsAt(k, idx);
 });
+/* 같은 키의 줄이 여럿이면 updated(3번째 칸)가 가장 큰 줄을 고름 */
+function newestKv(filter) {
+  const best = new Map();
+  kvRows().forEach((r) => { if (!filter(r[0])) return; const u = Number(r[2]) || 0, b = best.get(r[0]); if (!b || u >= b.u) best.set(r[0], { u, v: r[1] }); });
+  return best;
+}
 const replaceAll = (k, data) => enqueue(async () => {
   rows[k] = data;
   await gf(`${SHEETS}/${ssId}/values/${A(T[k].name, `A2:${T[k].cols}`)}:clear`, jsonOpt('POST', {}));
@@ -396,13 +410,13 @@ async function handle(action, d) {
     case 'kvGet': {
       await refreshIfOld();
       const keys = (d.keys || []).map(String); if (keys.some(isProt)) await checkPw(d.pw);
-      const m = {}; keys.forEach((k) => { m[k] = null; }); kvRows().forEach((r) => { if (Object.prototype.hasOwnProperty.call(m, r[0])) m[r[0]] = r[1]; });
+      const m = {}; keys.forEach((k) => { m[k] = null; }); const want = new Set(keys); newestKv((k) => want.has(k)).forEach((b, k) => { m[k] = b.v; });
       return { ok: true, values: m };
     }
     case 'kvList': {
       await refreshIfOld();
       const p = String(d.prefix || ''); if (isProt(p)) await checkPw(d.pw);
-      return { ok: true, keys: kvRows().filter((r) => r[0].indexOf(p) === 0).map((r) => ({ key: r[0], updated: Number(r[2]) || 0 })) };
+      return { ok: true, keys: [...newestKv((k) => k.indexOf(p) === 0)].map(([k, b]) => ({ key: k, updated: b.u })) };
     }
     case 'kvSet': {
       const key = String(d.key || ''); if (isProt(key)) await checkPw(d.pw);

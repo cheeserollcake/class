@@ -20,6 +20,7 @@ const SVG = {
   trash: `<svg viewBox="0 0 24 24" ${LINE}><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12.5A1.5 1.5 0 0 0 8.5 21h7a1.5 1.5 0 0 0 1.5-1.5L18 7M9 7V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V7"/></svg>`,
   lock: `<svg viewBox="0 0 24 24" ${LINE}><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/><path d="M12 14.5v2.5"/></svg>`,
   unlock: `<svg viewBox="0 0 24 24" ${LINE}><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 7.6-1.7"/><path d="M12 14.5v2.5"/></svg>`,
+  box: `<svg viewBox="0 0 24 24" ${LINE}><rect x="3" y="4" width="18" height="4.5" rx="1.2"/><path d="M5 8.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5"/><path d="M10 12.5h4"/></svg>`,
   cloud: `<svg viewBox="0 0 24 24" ${LINE} stroke-width="2"><path d="M7.5 18.5H7a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 17.8 8.6 4.5 4.5 0 0 1 17 18.5h-.5"/><path d="M12 20.5V12M9 14.5l3-3 3 3"/></svg>`
 };
 const FMT = { hwp: ['HWP', '#1f6fd1'], docx: ['DOC', '#2b579a'], xlsx: ['XLS', '#1d6f42'], gsheet: ['SHT', '#0f9d58'], pdf: ['PDF', '#e0362c'], png: ['PNG', '#8e44ad'], csv: ['CSV', '#5f6b7a'] };
@@ -67,6 +68,7 @@ function pick(t) {
   }
   if (/내보내기|내려받기|다운로드|백업/.test(t)) return 'download';
   if (/^기록하기$|^이미지 고르기$/.test(t)) return t === '기록하기' ? 'cloud' : 'upload';
+  if (/^보관/.test(t) && !/삭제|안 됨|중…|했/.test(t)) return 'box';   // 보관함에 넣기 · 보관함 열기 = 상자
   if (/저장|보관/.test(t) && !/삭제|저장된|저장한|안 됨|중…|됨$|했/.test(t)) return 'cloud';
   if (/설정( 수정)?$/.test(t) && !/가져오기|기초설정/.test(t)) return 'gear';
   return null;

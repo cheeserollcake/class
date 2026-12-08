@@ -770,7 +770,7 @@ function compView(c, redraw) {
           try { await APP.kvDel(keyOf(c.id)); await putIndex(); toast('대회를 삭제했어요'); } catch (e) { toast(errMsg(e), true); }
           redraw();
         } }, APP.icon('trash'), '대회 삭제'),
-        h('button', { class: 'sm', title: '보관함으로 보내기', onclick: async () => { if (!await uiConfirm(`'${c.name}' 대회를 보관함으로 보낼까요? 기록은 그대로 남고, 보관함에서 다시 꺼내거나 삭제할 수 있어요.`)) return; c.archived = true; C.cur = null; saveNow(c).then(redraw); } }, '🗄 보관'))),
+        h('button', { class: 'sm', title: '보관함에 넣기', onclick: async () => { if (!await uiConfirm(`'${c.name}' 대회를 보관함으로 보낼까요? 기록은 그대로 남고, 보관함에서 다시 꺼내거나 삭제할 수 있어요.`)) return; c.archived = true; C.cur = null; saveNow(c).then(redraw); } }, '보관함에 넣기'))),
     h('div', { class: 'cz-prog' }, bar(pct, icOf(c)), h('b', { class: 'cz-pct' }, pct + '%'), champ ? h('span', { class: 'cz-champ' }, `🏆 우승 ${champ}`) : null));
 
   // 참가자 카드
@@ -869,6 +869,9 @@ function bracketEl(c, br, nm, open, force, onSwap) {
   wrap.append(svg, ...cols);
   const draw = () => {
     if (!wrap.isConnected) return;
+    // 3·4위전 카드는 다른 경기 카드와 같은 크기로 맞춤
+    const th = wrap.querySelector('.cz-bthird .cz-bm'), ref = wrap.querySelector('.cz-bcell .cz-bm');
+    if (th && ref) { th.style.maxWidth = 'none'; th.style.width = ''; const rw = ref.getBoundingClientRect().width; if (rw) th.style.width = rw + 'px'; }
     svg.setAttribute('width', 0); svg.setAttribute('height', 0);   // 선 그림이 자리 크기를 붙잡지 않게 먼저 줄임
     const W = wrap.scrollWidth, H = wrap.scrollHeight, o = wrap.getBoundingClientRect();
     svg.setAttribute('width', W); svg.setAttribute('height', H); svg.replaceChildren();
@@ -1111,7 +1114,7 @@ APP.pages.contest = () => {
         return h('button', { type: 'button', class: 'cz-cchip' + (x.id === C.cur ? ' on' : '') + (C.missing.has(x.id) ? ' missing' : ''), title: C.missing.has(x.id) ? '기록을 찾을 수 없는 대회예요' : '', onclick: () => { C.cur = x.id; redraw(); } },
           h('span', { class: 'cz-ctop' }, h('span', { class: 'cz-badge' }, x.format === 'league' ? '리그' : '토너먼트'), h('b', null, x.name)),
           h('span', { class: 'cz-cbar' }, bar(pct, icOf(x)), h('em', null, C.missing.has(x.id) ? '기록 없음' : pct + '%'))); })),
-      h('div', { class: 'cz-topbtns' }, h('button', { class: 'sm primary', onclick: create }, '+ 대회 만들기'), h('button', { class: 'sm', onclick: () => archiveBox(redraw) }, '🗄 보관함' + (kept ? ` ${kept}` : '')), APP.takeWidthBtn ? APP.takeWidthBtn() : null));
+      h('div', { class: 'cz-topbtns' }, h('button', { class: 'sm primary', onclick: create }, '+ 대회 만들기'), h('button', { class: 'sm', onclick: () => archiveBox(redraw) }, '보관함' + (kept ? ` ${kept}` : '')), APP.takeWidthBtn ? APP.takeWidthBtn() : null));
     if (!live.length) return wrap.replaceChildren(top, h('div', { class: 'card cz-empty' }, h('div', { class: 'muted', style: 'margin-bottom:14px' }, '진행 중인 대회가 없어요. 먼저 새 대회를 만들어 주세요.'), h('button', { class: 'primary big', onclick: create }, '+ 대회 만들기')));
     const body = h('div', null, APP.loading());
     wrap.replaceChildren(top, body);
