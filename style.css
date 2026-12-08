@@ -1057,6 +1057,7 @@ button.ic-only.sm .ic-hwp, button.ic-only.sm .ic-docx, button.ic-only.sm .ic-xls
 .gr-page .page-body .tabs, .gr-page > div > .tabs, .gr-page .tabs { justify-content: flex-start; }
 .subrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .subrow > .tabs { margin: 0; }
+.subrow > .sem-tabs { margin-left: auto; }
 /* 자리 관리 화면 */
 .seat-tools { padding: 8px 12px; }
 .seat-tools .row { margin: 0; }
@@ -1323,3 +1324,8 @@ body.cz-dragging, body.cz-dragging * { cursor: grabbing !important; user-select:
 .mchip.m { background: #e8f0ff; }
 .mchip.f { background: #ffeaf1; }
 .mchip.on { background: #1f2937 !important; color: #fff; border-color: #1f2937; }
+
+/* 행발 평어 글씨 색: 교과 긍정 초록 · 교과 부정 파랑 · 행동 긍정 노랑 · 행동 부정 분홍 */
+.cm-b-sp { color: #1a8f3c; } .cm-b-sn { color: #2563eb; } .cm-b-ap { color: #d19a00; } .cm-b-an { color: #e0529c; }
+.cm-legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 10px; font-size: 13px; font-weight: 700; }
+.cm-datechips .chip { padding: 3px 10px; font-size: 13px; }

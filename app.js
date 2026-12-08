@@ -668,6 +668,10 @@ async function rosterFlush() {
   } catch (e) { rosterState('저장 실패'); toast(errMsg(e), true); }
 }
 S.rosterFlush = rosterFlush;
+/* 다른 창으로 옮기거나 닫기 전에, 아직 저장 안 된 명렬표·자리 설정을 먼저 저장 */
+const flushPending = () => { if (S.rosterFlush) S.rosterFlush(); if (S.seatFlush) S.seatFlush(); };
+window.addEventListener('pagehide', flushPending);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushPending(); });
 function rosterEditor() {
   if (!S.rosterDraft) { S.rosterDraft = clone(S.roster).sort(byNum); S.rosterDirty = false; }
   const rows = S.rosterDraft;

@@ -123,7 +123,16 @@ async function readAll() {
   const keys = Object.keys(T), qs = keys.map((k) => 'ranges=' + A(T[k].name, `A2:${T[k].cols}`)).join('&');
   const j = await gj(`${SHEETS}/${ssId}/values:batchGet?${qs}&valueRenderOption=FORMATTED_VALUE`);
   keys.forEach((k, i) => { rows[k] = ((j.valueRanges[i] && j.valueRanges[i].values) || []).map((r) => Array.from({ length: T[k].headers.length }, (_, c) => (r[c] == null ? '' : String(r[c])))); });
+  lastRead = Date.now();
 }
+/* 다른 창·기기에서 시트를 바꿨을 수 있으므로, 쓰기 직전에 그 탭을 시트에서 다시 읽어 와요 (줄 번호가 어긋나 엉뚱한 줄을 덮어쓰거나 지우는 일 방지) */
+let lastRead = 0;
+async function readTab(k) {
+  const j = await gj(`${SHEETS}/${ssId}/values/${A(T[k].name, `A2:${T[k].cols}`)}?valueRenderOption=FORMATTED_VALUE`);
+  rows[k] = (j.values || []).map((r) => Array.from({ length: T[k].headers.length }, (_, c) => (r[c] == null ? '' : String(r[c]))));
+}
+/* 읽을 때: 마지막으로 읽은 지 4초가 넘었으면 시트에서 다시 읽음 (오래 켜 둔 창이 옛 내용을 보여 주지 않게) */
+const refreshIfOld = () => (Date.now() - lastRead > 4000 ? enqueue(async () => { if (Date.now() - lastRead > 4000) await readAll(); }) : null);
 /* 예전에 만든 시트에 새 머리글(예: 누가기록 '사건 성격')을 한 번만 채워 넣기 */
 async function fixHeaders() {
   const flag = 'classapp_hdr5_' + ssId;
@@ -141,11 +150,13 @@ function ensure(fresh) {
 /* ---------------- 탭 읽기/쓰기 ---------------- */
 const rowNo = (i) => i + 2;
 const upsert = (k, keyCol, row) => enqueue(async () => {
+  await readTab(k);
   let i = rows[k].findIndex((r) => r[keyCol] === row[keyCol]);
   if (i < 0) { i = rows[k].length; rows[k].push(row); } else rows[k][i] = row;
   await gf(`${SHEETS}/${ssId}/values/${A(T[k].name, 'A' + rowNo(i))}?valueInputOption=RAW`, jsonOpt('PUT', { values: [row] }));
 });
 const removeRow = (k, keyCol, key) => enqueue(async () => {
+  await readTab(k);
   const i = rows[k].findIndex((r) => r[keyCol] === key); if (i < 0) return;
   rows[k].splice(i, 1);
   await gf(`${SHEETS}/${ssId}:batchUpdate`, jsonOpt('POST', { requests: [{ deleteDimension: { range: { sheetId: sheetIds[T[k].name], dimension: 'ROWS', startIndex: i + 1, endIndex: i + 2 } } }] }));
@@ -383,11 +394,13 @@ async function handle(action, d) {
     }
     case 'deleteBoard': await removeRow('boards', 0, String(d.id)); return { ok: true };
     case 'kvGet': {
+      await refreshIfOld();
       const keys = (d.keys || []).map(String); if (keys.some(isProt)) await checkPw(d.pw);
       const m = {}; keys.forEach((k) => { m[k] = null; }); kvRows().forEach((r) => { if (Object.prototype.hasOwnProperty.call(m, r[0])) m[r[0]] = r[1]; });
       return { ok: true, values: m };
     }
     case 'kvList': {
+      await refreshIfOld();
       const p = String(d.prefix || ''); if (isProt(p)) await checkPw(d.pw);
       return { ok: true, keys: kvRows().filter((r) => r[0].indexOf(p) === 0).map((r) => ({ key: r[0], updated: Number(r[2]) || 0 })) };
     }
@@ -398,7 +411,7 @@ async function handle(action, d) {
       await upsert('data', 0, [key, v, String(Date.now())]); return { ok: true };
     }
     case 'kvDel': { const key = String(d.key || ''); if (isProt(key)) await checkPw(d.pw); await removeRow('data', 0, key); return { ok: true }; }
-    case 'logsLoad': await checkPw(d.pw); return { ok: true, logs: rows.logs.filter((r) => r[0] !== '').map((r) => ({ id: r[0], date: r[1], content: r[2], names: r[3], created: Number(r[4]) || 0, tone: r[5] || '', pairs: (() => { try { return JSON.parse(r[6] || '{}'); } catch (e) { return {}; } })() })) };
+    case 'logsLoad': await checkPw(d.pw); await refreshIfOld(); return { ok: true, logs: rows.logs.filter((r) => r[0] !== '').map((r) => ({ id: r[0], date: r[1], content: r[2], names: r[3], created: Number(r[4]) || 0, tone: r[5] || '', pairs: (() => { try { return JSON.parse(r[6] || '{}'); } catch (e) { return {}; } })() })) };
     case 'logSave': {
       await checkPw(d.pw); const l = d.log; if (!l || !l.id || !/^\d{4}-\d{2}-\d{2}$/.test(String(l.date))) throw new Error('BAD');
       await upsert('logs', 0, [String(l.id), String(l.date), String(l.content || '').slice(0, 5000), String(l.names || '').slice(0, 500), String(l.created || Date.now()), String(l.tone || ''), JSON.stringify(l.pairs || {}).slice(0, 2000)]); return { ok: true };

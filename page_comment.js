@@ -515,16 +515,26 @@ async function genCCView(redraw) {
   const g = CM.kv[key];
   const dates = [...new Set([...(g ? Object.values(g.rows).flatMap((r) => r.parts.map((p) => p.date)) : []), ...pool.map((p) => p.date)].filter(Boolean))].sort();
   if (CM.ccDate && !dates.includes(CM.ccDate)) CM.ccDate = '';
-  const dateSel = h('select', { title: '날짜로 모아 보기', onchange: (e) => { CM.ccDate = e.target.value; redraw(); } }, h('option', { value: '' }, '모든 날짜'), dates.map((x) => h('option', { value: x, selected: x === CM.ccDate }, x)));
   const md = (x) => (x ? `${Number(x.slice(5, 7))}/${Number(x.slice(8, 10))}` : '-');
+  // 날짜별 보기: 날짜를 누르면 그 날짜의 문장만 모아 보여 줘요
+  const dateChips = h('div', { class: 'chips cm-datechips', style: 'margin:0' }, h('button', { type: 'button', class: 'chip' + (CM.ccDate ? '' : ' active'), onclick: () => { CM.ccDate = ''; redraw(); } }, '전체'),
+    dates.map((x) => h('button', { type: 'button', class: 'chip' + (CM.ccDate === x ? ' active' : ''), title: x, onclick: () => { CM.ccDate = CM.ccDate === x ? '' : x; redraw(); } }, md(x))));
   return genTable({
-    key, redraw, kind: 'cc', head: [subjSel, h('span', { class: 'muted' }, '날짜'), dateSel],
+    key, redraw, kind: 'cc', head: [subjSel, h('span', { class: 'muted' }, '날짜별 보기'), dateChips],
     extraCol: ['날짜', (num, row) => (row && row.parts.length ? row.parts.map((p) => h('span', { class: 'cm-date' + (CM.ccDate && p.date === CM.ccDate ? ' hit' : '') }, md(p.date))) : '-')],
-    filter: (row) => !CM.ccDate || (row && row.parts.some((p) => p.date === CM.ccDate)), bold: (p) => CM.ccDate && p.date === CM.ccDate,
+    filter: (row) => !CM.ccDate || (row && row.parts.some((p) => p.date === CM.ccDate)), partFilter: (p) => !CM.ccDate || p.date === CM.ccDate, bold: (p) => CM.ccDate && p.date === CM.ccDate,
     empty: pool.length ? '' : `"${subj}" 과목의 창체 평어가 없어요. "평어 관리 → 창체 평어"에서 먼저 입력해 주세요.`,
     one: (num, n, used) => ccOne(num, n, pool, used),
     cands: (num) => { const ok = nameCheck(num); return pool.filter((r) => ok(r.text)).map((r) => ({ ...r, label: md(r.date) })); },
-    exportHead: ['번호', '이름', '날짜', '평어', '글자 수'], exportRow: (st, row) => [st.num, st.name, row.parts.map((p) => p.date).join(', '), joinParts(row.parts), charLen(joinParts(row.parts))],
+    // 내보내기: 날짜1 · 문장1 · 날짜2 · 문장2 … 합친 평어 · 글자 수
+    exportTable: (g2, Rs) => {
+      const parts = (st) => ((g2.rows[st.num] || {}).parts || []), mx = Math.max(1, ...Rs.map((st) => parts(st).length));
+      const head = ['번호', '이름', ...Array.from({ length: mx }, (_, i) => [`날짜${i + 1}`, `문장${i + 1}`]).flat(), '합친 평어', '글자 수'];
+      return [head, ...Rs.map((st) => {
+        const ps = parts(st), cells = Array.from({ length: mx }, (_, i) => (ps[i] ? [md(ps[i].date).replace('-', ''), ps[i].text] : ['', ''])).flat();
+        return [st.num, st.name, ...cells, joinParts(ps), charLen(joinParts(ps))];
+      })];
+    },
     title: `${s}학기 창체 평어_${subj}`
   });
 }
@@ -580,6 +590,8 @@ async function genBehView(redraw) {
     key, redraw, kind: 'beh', head: [h('span', { class: 'muted' }, '교과 1문장 이상 · 행동 1문장 이상 · 부정 문장은 근거가 있을 때만 1개')],
     empty: pool.length || Object.keys(ins).length ? '' : '행발 평어가 없어요. "평어 관리 → 행발 평어"에서 먼저 입력해 주세요.',
     minN: 2,
+    partClass: (p) => 'cm-b-' + (p.kind === 'subj' ? 's' : 'a') + (p.pol < 0 ? 'n' : 'p'),
+    legend: () => h('div', { class: 'cm-legend' }, h('span', { class: 'cm-b-sp' }, '교과 긍정'), h('span', { class: 'cm-b-sn' }, '교과 부정'), h('span', { class: 'cm-b-ap' }, '행동 긍정'), h('span', { class: 'cm-b-an' }, '행동 부정')),
     one: (num, n, used) => behOne(num, n, pool, ins, used),
     cands: (num) => { const ok = nameCheck(num); return [...autoCands(ins[num], num).map((c) => ({ ...c, label: (c.pol < 0 ? '부정·' : '') + (c.kind === 'subj' ? '교과' : '행동') + '·기록에서' })), ...pool.map((r) => ({ id: r.id, kind: r.kind, pol: r.pol === 'neg' ? -1 : 1, text: r.text, label: (r.pol === 'neg' ? '부정·' : '') + (r.kind === 'subj' ? '교과' : '행동') }))].filter((c) => ok(c.text)); },
     exportHead: ['번호', '이름', '행동특성 및 종합의견', '글자 수'], exportRow: (st, row) => [st.num, st.name, joinParts(row.parts), charLen(joinParts(row.parts))],
@@ -606,7 +618,7 @@ function genTable(o) {
     CM.n[nKind] = v; runAll(v); o.redraw();
   } }, Array.from({ length: 6 }, (_, i) => i + 1).filter((v) => v >= (o.minN || 1)).map((v) => h('option', { value: v, selected: v === n }, `${v}문장`)));
   const expBtn = h('button', { disabled: !g, onclick: async () => {
-    const rows = [o.exportHead, ...R.map((st) => o.exportRow(st, g.rows[st.num] || { parts: [] }))];
+    const rows = o.exportTable ? o.exportTable(g, R) : [o.exportHead, ...R.map((st) => o.exportRow(st, g.rows[st.num] || { parts: [] }))];
     const title = `${o.title} ${APP.today()}`;
     try {
       if (APP.DEMO) { APP.xl.saveBlob(APP.xl.buildXlsx([{ name: '평어', rows }]), title + '.xlsx'); toast('데모 모드라서 엑셀 파일로 내려받았어요'); return; }
@@ -619,18 +631,20 @@ function genTable(o) {
     h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, ...o.head, h('span', { class: 'muted' }, '조합할 문장 수'), nSel,
       h('button', { class: 'sm', disabled: !!o.empty, onclick: async () => { if (g && !await uiConfirm('모든 학생의 평어를 새로 조합할까요? (직접 고친 내용도 바뀌어요)')) return; runAll(n); o.redraw(); } }, '전체 다시 조합'),
       h('div', { style: 'flex:1' }), state, expBtn),
+    o.legend ? o.legend() : null,
     CM.lastNote ? h('div', { class: 'banner warn', style: 'margin:10px 0 0' }, CM.lastNote) : null);
   CM.lastNote = '';
   if (o.empty && !g) return h('div', null, top, h('div', { class: 'card placeholder' }, o.empty));
 
   const rows = R.filter((st) => !o.filter || o.filter(g.rows[st.num])).map((st) => {
-    const row = g.rows[st.num] || (g.rows[st.num] = { parts: [] }), text = joinParts(row.parts);
+    const row = g.rows[st.num] || (g.rows[st.num] = { parts: [] }), text = joinParts(row.parts), shown = o.partFilter ? row.parts.filter(o.partFilter) : row.parts;
     const reroll = () => { const r = o.one(st.num, g.n, usedFrom(st.num)); row.parts = r.parts; row.why = r.why || []; genSaveLater(key); o.redraw(); };
     return h('tr', { class: APP.gcls(st.gender) },
       h('td', { class: 'cm-act' }, h('button', { class: 'sm ghost', title: '다시 조합', onclick: reroll }, '↻'), h('button', { class: 'sm ghost', title: '직접 고치기', onclick: () => editParts(st, row, o, key) }, '✎')),
       h('td', { class: 'cm-name' }, `${st.num} ${st.name}`),
       o.extraCol ? h('td', { class: 'cm-extra' }, o.extraCol[1](st.num, row)) : null,
-      h('td', { class: 'cm-gen' }, row.parts.length ? row.parts.map((p, i) => [i ? ' ' : '', h(o.bold && o.bold(p) ? 'b' : 'span', { class: p.pol < 0 ? 'cm-neg' : '' }, p.text)]) : h('span', { class: 'muted' }, '(조합된 평어 없음)'),
+      h('td', { class: 'cm-gen' }, shown.length ? shown.map((p, i) => [i ? ' ' : '', h(o.bold && o.bold(p) ? 'b' : 'span', { class: o.partClass ? o.partClass(p) : (p.pol < 0 ? 'cm-neg' : '') }, p.text)]) : h('span', { class: 'muted' }, '(조합된 평어 없음)'),
+        shown.length < row.parts.length ? h('div', { class: 'muted', style: 'font-size:12px' }, `다른 날짜 ${row.parts.length - shown.length}문장은 숨김 (아래 날짜에서 "전체"를 누르면 모두 보여요)`) : null,
         (row.why || []).length ? h('div', { class: 'cm-why' }, (row.parts.length ? `${g.n}문장 중 ${row.parts.length}문장만 조합 — ` : '조합하지 못한 이유: ') + row.why.join(' · ')) : null),
       h('td', { class: 'cm-len' }, charLen(text) ? charLen(text) + '자' : ''));
   });

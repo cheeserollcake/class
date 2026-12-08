@@ -133,10 +133,6 @@ APP.pages.grade = () => {
       else if (GR.tab === 'gen') v = await APP.comment.generate(draw);
       else { await loadAll(); v = GR.tab === 'trend' ? viewTrend(draw) : viewLookup(draw); }
       body.replaceChildren(v);
-      // 하위 메뉴는 왼쪽, 1학기·2학기는 같은 줄 오른쪽
-      const sem = body.querySelector('.sem-tabs'), subs = [...body.querySelectorAll('.tabs:not(.sem-tabs)')].filter((t) => sem && (t.compareDocumentPosition(sem) & Node.DOCUMENT_POSITION_FOLLOWING));
-      if (sem && subs.length) { const first = subs[subs.length - 1], row = h('div', { class: 'subrow' }); first.replaceWith(row); row.append(first, sem); }
-      else if (sem) { const row = h('div', { class: 'subrow' }); sem.replaceWith(row); row.append(h('div'), sem); }
     } catch (e) { body.replaceChildren(h('div', { class: 'banner warn' }, errMsg(e))); }
   };
   wrap.append(tabs, body); drawTabs(); draw();
@@ -185,7 +181,8 @@ const dirtyNote = () => h('span', { class: 'muted gr-save' }, GR.saveText || '')
 async function viewPerf(redraw) {
   const sub = h('div', { class: 'tabs' }, [['base', '기초작업'], ['eval', '평가']].map(([id, n]) =>
     h('button', { class: 'tab sm' + (GR.ptab === id ? ' active' : ''), onclick: () => { GR.ptab = id; redraw(); } }, n)));
-  return h('div', null, sub, GR.ptab === 'base' ? perfBase(redraw) : await perfEval(redraw));
+  // 하위 메뉴는 왼쪽, 1학기·2학기는 같은 줄 오른쪽 (항상 같은 모양)
+  return h('div', null, h('div', { class: 'subrow' }, sub, semToggle(redraw)), GR.ptab === 'base' ? perfBase(redraw) : await perfEval(redraw));
 }
 
 function perfBase(redraw) {
@@ -213,7 +210,7 @@ function perfBase(redraw) {
         h('td', { class: 'muted' }, `그 미만`),
         h('td', { class: 'del' }, h('button', { class: 'sm ghost', onclick: () => { sb.items.splice(ii, 1); dirty(); redraw(); } }, '✕'))))))),
     h('div', { style: 'margin-top:8px' }, h('button', { class: 'sm', onclick: () => { sb.items.push({ id: uid('i'), name: '', max: 5, cuts: autoCuts(5) }); dirty(); redraw(); } }, '+ 평가기준 추가'))));
-  return h('div', null, semToggle(redraw),
+  return h('div', null,
     h('div', { class: 'card' }, labelRow, h('div', { class: 'muted', style: 'margin-top:6px' }, '기준 점수는 만점의 70%·30%·10%로 자동 채워져요. (만점 100점이면 70·30·10점) 직접 고쳐도 됩니다.')),
     cards,
     h('div', { class: 'row' }, h('button', { onclick: () => { subs.push({ id: uid('s'), name: '', items: [{ id: uid('i'), name: '', max: 5, cuts: autoCuts(5) }] }); dirty(); redraw(); } }, '+ 과목 추가'),
@@ -222,7 +219,7 @@ function perfBase(redraw) {
 
 async function perfEval(redraw) {
   const subs = GR.cfg.perf[GR.sem].filter((s) => s.items.length);
-  if (!subs.length) return h('div', null, semToggle(redraw), h('div', { class: 'card placeholder' }, `${GR.sem}학기 과목이 없습니다. "기초작업"에서 과목과 평가기준을 먼저 만들어 주세요.`));
+  if (!subs.length) return h('div', null, h('div', { class: 'card placeholder' }, `${GR.sem}학기 과목이 없습니다. "기초작업"에서 과목과 평가기준을 먼저 만들어 주세요.`));
   const sb = subs.find((s) => s.id === GR.subId) || subs[0]; GR.subId = sb.id;
   const key = perfKey(GR.sem, sb.id); await loadKeys([key]);
   const d = GR.data[key], labels = GR.cfg.labels;
@@ -252,7 +249,7 @@ async function perfEval(redraw) {
     });
     return h('tr', { class: APP.gcls(s.gender) }, h('td', { class: 'sv-name' }, `${s.num} ${s.name}`), tds);
   });
-  return h('div', null, semToggle(redraw),
+  return h('div', null,
     h('div', { class: 'card' },
       h('div', { class: 'row gap' }, sel, h('span', { class: 'muted' }, '점수를 입력하면 평어가 자동으로 나와요.'), h('div', { style: 'flex:1' }), dirtyNote()),
       h('div', { class: 'muted', style: 'margin:4px 0 8px' }, '↑↓ 이전·다음 학생, ←→ 같은 학생의 다른 평가로 이동해요.'),
