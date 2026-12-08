@@ -4,8 +4,8 @@
 const APP = window.APP;
 const { h, toast, errMsg } = APP;
 
-const C = { index: null, cache: {}, cur: null, pend: false, cv: false, bmode: 'h' };
-APP.onClear.push(() => { C.index = null; C.cache = {}; C.cur = null; });
+const C = { index: null, cache: {}, cur: null, pend: false, cv: false, bmode: 'h', missing: new Set(), seen: null, deleted: new Set(), unsaved: null };
+APP.onClear.push(() => { C.index = null; C.cache = {}; C.cur = null; C.missing = new Set(); C.seen = null; C.deleted = new Set(); C.unsaved = null; });
 try { const p = JSON.parse(localStorage.getItem('contest_view') || '{}'); C.pend = !!p.pend; C.cv = !!p.cv; C.bmode = p.bmode || 'h'; } catch (e) { /* 기본 */ }
 const saveView = () => { try { localStorage.setItem('contest_view', JSON.stringify({ pend: C.pend, cv: C.cv, bmode: C.bmode })); } catch (e) { /* 저장 안 됨 */ } };
 
@@ -223,24 +223,64 @@ async function importPe(file, onAdd) {
 }
 let saveT = null, saveIdxT = null;
 function save(c) {
-  C.cache[c.id] = c;
+  C.cache[c.id] = c; C.unsaved = c;
   clearTimeout(saveT);
-  saveT = setTimeout(() => APP.kvSet(keyOf(c.id), pack(c)).catch((e) => toast(e.message === 'TOOBIG' ? '대회 기록이 너무 커서 저장하지 못했어요.' : errMsg(e), true)), 500);
+  saveT = setTimeout(flushContest, 500);
   const it = C.index.list.find((x) => x.id === c.id);
   if (it) { const p = progress(c); Object.assign(it, { name: c.name, icon: c.icon || '', format: c.format, unit: c.unit, done: p.done, total: p.total, archived: !!c.archived }); saveIndex(); }
+}
+/* 아직 저장 안 된 대회 기록을 바로 저장 (다른 화면으로 가거나 창을 닫기 전에도 불림) */
+async function flushContest() {
+  clearTimeout(saveT); saveT = null;
+  const c = C.unsaved; if (!c) return;
+  C.unsaved = null;
+  try { await APP.kvSet(keyOf(c.id), pack(c)); }
+  catch (e) { C.unsaved = C.unsaved || c; toast(e.message === 'TOOBIG' ? '대회 기록이 너무 커서 저장하지 못했어요.' : '대회 기록을 저장하지 못했어요. ' + errMsg(e), true); }
+}
+window.addEventListener('pagehide', () => { flushContest(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushContest(); });
+/* 목록(contest:index)을 쓰기 전에 서버의 최신 목록과 합침: 다른 창에서 지운 대회를 되살리거나, 다른 창에서 만든 대회를 지우지 않게 */
+async function putIndex() {
+  let srv = null; try { srv = (await APP.kvGet(['contest:index']))['contest:index']; } catch (e) { /* 못 읽으면 내 목록 그대로 */ }
+  if (srv && Array.isArray(srv.list)) {
+    const sIds = new Set(srv.list.map((x) => x.id)), seen = C.seen || new Set();
+    const keep = C.index.list.filter((x) => sIds.has(x.id) || !seen.has(x.id)), kIds = new Set(keep.map((x) => x.id));
+    srv.list.forEach((x) => { if (!kIds.has(x.id) && !C.deleted.has(x.id)) keep.push(x); });
+    C.index.list = keep.filter((x) => !C.deleted.has(x.id));
+  }
+  C.seen = new Set(C.index.list.map((x) => x.id));
+  await APP.kvSet('contest:index', C.index);
+}
+/* 기록이 없어 목록에만 남은 대회 지우기 */
+async function dropEntry(id) {
+  C.deleted.add(id); C.index.list = C.index.list.filter((q) => q.id !== id); delete C.cache[id]; C.missing.delete(id); C.cur = null;
+  try { await APP.kvDel(keyOf(id)).catch(() => {}); await putIndex(); toast('목록에서 지웠어요'); } catch (e) { toast(errMsg(e), true); }
 }
 async function saveNow(c) {
   clearTimeout(saveT); clearTimeout(saveIdxT); C.cache[c.id] = c;
   const it = C.index.list.find((x) => x.id === c.id);
   if (it) { const p = progress(c); Object.assign(it, { name: c.name, icon: c.icon || '', format: c.format, unit: c.unit, done: p.done, total: p.total, archived: !!c.archived }); }
-  try { await APP.kvSet(keyOf(c.id), pack(c)); await APP.kvSet('contest:index', C.index); } catch (e) { toast(errMsg(e), true); }
+  if (C.unsaved === c) C.unsaved = null;
+  try { await APP.kvSet(keyOf(c.id), pack(c)); await putIndex(); } catch (e) { toast(errMsg(e), true); }
 }
-function saveIndex() { clearTimeout(saveIdxT); saveIdxT = setTimeout(() => APP.kvSet('contest:index', C.index).catch((e) => toast(errMsg(e), true)), 400); }
+function saveIndex() { clearTimeout(saveIdxT); saveIdxT = setTimeout(() => putIndex().catch((e) => toast(errMsg(e), true)), 400); }
 async function loadIndex() {
   const kv = await APP.kvGet(['contest:index']);
   C.index = kv['contest:index'] && Array.isArray(kv['contest:index'].list) ? kv['contest:index'] : { list: [], cur: null };
   C.index.list.forEach((x) => { if (x.kind) { x.format = x.kind === 'cup' ? 'tournament' : 'league'; delete x.kind; } if (x.unit === 'solo') x.unit = 'individual'; });
-  C.cur = C.index.cur;
+  C.cur = C.index.cur; C.missing = new Set(); C.seen = new Set(C.index.list.map((x) => x.id));
+  // 목록 위쪽의 진행률은 목록에 적어 둔 숫자가 아니라 실제 저장된 기록으로 계산 (둘이 어긋나던 문제)
+  const ids = C.index.list.map((x) => x.id);
+  if (!ids.length) return;
+  let vals = null; try { vals = await APP.kvGet(ids.map(keyOf)); } catch (e) { return; }   // 못 읽으면 맞춰 보지 않고 그대로 둠
+  for (const x of C.index.list) {
+    const o = vals[keyOf(x.id)];
+    if (!o) { C.missing.add(x.id); continue; }
+    try { const c = o.v === 2 ? unpack(o) : migrate(o); if (!C.cache[x.id]) C.cache[x.id] = c; const p = progress(c); x.done = p.done; x.total = p.total; } catch (e) { /* 읽을 수 없으면 그대로 */ }
+  }
+  // 기록이 사라지고 목록에만 남은 '반대항농구'는 목록에서도 지움 (다른 대회는 건드리지 않음)
+  const gone = C.index.list.filter((x) => C.missing.has(x.id) && String(x.name).trim() === '반대항농구');
+  if (gone.length) { for (const x of gone) await dropEntry(x.id); C.cur = null; }
 }
 async function getContest(id) {
   if (C.cache[id]) return C.cache[id];
@@ -725,8 +765,8 @@ function compView(c, redraw) {
         h('button', { class: 'sm', disabled: !played, onclick: async () => { if (!await uiConfirm('경기 기록을 모두 지울까요? 대진과 참가자는 그대로 두고 결과만 지워요.')) return; c.res = {}; c.live = {}; upd(); } }, '기록 초기화'),
         h('button', { class: 'sm has-ic ic-only', 'data-noic': '1', title: '대회 삭제', onclick: async () => {
           if (!await uiTypeConfirm('대회 삭제', `'${c.name}' 대회를 완전히 삭제해요.\n참가자·대진표·경기 기록이 모두 지워지고 되돌릴 수 없어요.`, '삭제')) return;
-          C.index.list = C.index.list.filter((q) => q.id !== c.id); delete C.cache[c.id]; C.cur = null;
-          try { await APP.kvDel(keyOf(c.id)); await APP.kvSet('contest:index', C.index); toast('대회를 삭제했어요'); } catch (e) { toast(errMsg(e), true); }
+          C.deleted.add(c.id); C.index.list = C.index.list.filter((q) => q.id !== c.id); delete C.cache[c.id]; C.cur = null;
+          try { await APP.kvDel(keyOf(c.id)); await putIndex(); toast('대회를 삭제했어요'); } catch (e) { toast(errMsg(e), true); }
           redraw();
         } }, APP.icon('trash'), '대회 삭제'),
         h('button', { class: 'sm', title: '보관함으로 보내기', onclick: async () => { if (!await uiConfirm(`'${c.name}' 대회를 보관함으로 보낼까요? 기록은 그대로 남고, 보관함에서 다시 꺼내거나 삭제할 수 있어요.`)) return; c.archived = true; C.cur = null; saveNow(c).then(redraw); } }, '🗄 보관'))),
@@ -929,8 +969,8 @@ function archiveBox(redraw) {
         h('button', { class: 'sm', onclick: async () => { const c = await getContest(x.id); x.archived = false; if (c) { delete c.archived; await saveNow(c); } else saveIndex(); C.cur = x.id; rd(); redraw(); } }, '꺼내기'),
         h('button', { class: 'sm ghost', onclick: async () => {
           if (!await uiConfirm(`'${x.name}' 대회를 삭제할까요? 경기 기록도 함께 삭제되고 되돌릴 수 없어요.`)) return;
-          C.index.list = C.index.list.filter((q) => q !== x); delete C.cache[x.id];
-          try { await APP.kvDel(keyOf(x.id)); await APP.kvSet('contest:index', C.index); } catch (e) { toast(errMsg(e), true); }
+          C.deleted.add(x.id); C.index.list = C.index.list.filter((q) => q !== x); delete C.cache[x.id];
+          try { await APP.kvDel(keyOf(x.id)); await putIndex(); } catch (e) { toast(errMsg(e), true); }
           rd(); redraw();
         } }, '삭제')))) : h('p', { class: 'muted' }, '보관한 대회가 없어요.'));
     foot.replaceChildren(h('div'), h('button', { class: 'primary', onclick: dl.close }, '닫기'));
@@ -1053,7 +1093,7 @@ APP.pages.contest = () => {
       const p = progress(c); C.cache[c.id] = c;
       C.index.list.push({ id: c.id, name: c.name, icon: c.icon, format: c.format, unit: c.unit, created: c.created, done: p.done, total: p.total });
       C.cur = C.index.cur = c.id;
-      try { await APP.kvSet(keyOf(c.id), pack(c)); await APP.kvSet('contest:index', C.index); toast(msg || '대회를 만들었어요'); } catch (e) { toast(errMsg(e), true); }
+      try { await APP.kvSet(keyOf(c.id), pack(c)); await putIndex(); toast(msg || '대회를 만들었어요'); } catch (e) { toast(errMsg(e), true); }
       redraw();
     };
     const create = () => wizard((c) => addContest(c));
@@ -1065,15 +1105,19 @@ APP.pages.contest = () => {
     }
     const top = h('div', { class: 'cz-top' },
       h('div', { class: 'cz-chips-top' }, live.map((x) => { const pct = x.total ? Math.round(x.done / x.total * 100) : 0;
-        return h('button', { type: 'button', class: 'cz-cchip' + (x.id === C.cur ? ' on' : ''), onclick: () => { C.cur = x.id; redraw(); } },
+        return h('button', { type: 'button', class: 'cz-cchip' + (x.id === C.cur ? ' on' : '') + (C.missing.has(x.id) ? ' missing' : ''), title: C.missing.has(x.id) ? '기록을 찾을 수 없는 대회예요' : '', onclick: () => { C.cur = x.id; redraw(); } },
           h('span', { class: 'cz-ctop' }, h('span', { class: 'cz-badge' }, x.format === 'league' ? '리그' : '토너먼트'), h('b', null, x.name)),
-          h('span', { class: 'cz-cbar' }, bar(pct, icOf(x)), h('em', null, pct + '%'))); })),
+          h('span', { class: 'cz-cbar' }, bar(pct, icOf(x)), h('em', null, C.missing.has(x.id) ? '기록 없음' : pct + '%'))); })),
       h('div', { class: 'cz-topbtns' }, h('button', { class: 'sm primary', onclick: create }, '+ 대회 만들기'), h('button', { class: 'sm', onclick: () => archiveBox(redraw) }, '🗄 보관함' + (kept ? ` ${kept}` : '')), APP.takeWidthBtn ? APP.takeWidthBtn() : null));
     if (!live.length) return wrap.replaceChildren(top, h('div', { class: 'card cz-empty' }, h('div', { class: 'muted', style: 'margin-bottom:14px' }, '진행 중인 대회가 없어요. 먼저 새 대회를 만들어 주세요.'), h('button', { class: 'primary big', onclick: create }, '+ 대회 만들기')));
     const body = h('div', null, APP.loading());
     wrap.replaceChildren(top, body);
     const c = await getContest(C.cur).catch((e) => { toast(errMsg(e), true); return null; });
-    body.replaceChildren(c ? compView(c, redraw) : h('div', { class: 'card placeholder' }, '대회 기록을 불러오지 못했어요.'));
+    if (c) return body.replaceChildren(compView(c, redraw));
+    const it = C.index.list.find((x) => x.id === C.cur);
+    body.replaceChildren(h('div', { class: 'card placeholder' },
+      h('p', null, it ? `"${it.name}" 대회의 기록을 찾을 수 없어요. 목록에만 남아 있는 대회예요.` : '대회 기록을 불러오지 못했어요.'),
+      it ? h('button', { class: 'sm danger', onclick: async () => { await dropEntry(it.id); redraw(); } }, '목록에서 지우기') : null));
   };
   redraw();
   return wrap;

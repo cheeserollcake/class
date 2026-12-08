@@ -1329,3 +1329,5 @@ body.cz-dragging, body.cz-dragging * { cursor: grabbing !important; user-select:
 .cm-b-sp { color: #1a8f3c; } .cm-b-sn { color: #2563eb; } .cm-b-ap { color: #d19a00; } .cm-b-an { color: #e0529c; }
 .cm-legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 10px; font-size: 13px; font-weight: 700; }
 .cm-datechips .chip { padding: 3px 10px; font-size: 13px; }
+
+.cz-cchip.missing { opacity: .65; border-style: dashed; }
