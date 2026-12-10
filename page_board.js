@@ -17,7 +17,10 @@ const newWin = () => h('button', { class: 'sm has-ic ic-only bd-fs', 'data-noic'
   const w = (B.panel && B.panel.closest('.bd-page')) || B.panel;
   if (w && w.requestFullscreen) w.requestFullscreen().catch(() => toast('이 브라우저에서는 전체화면을 쓸 수 없어요', true));
   else toast('이 브라우저에서는 전체화면을 쓸 수 없어요', true);
-} }, APP.icon('newwin'), '전체화면');
+} }, APP.icon(document.fullscreenElement ? 'fsexit' : 'newwin'), '전체화면');
+/* 한눈에 보기: 상자 위치는 그대로 두고, 보드 전체가 한 화면에 들어오도록 화면만 줄여서 보여 줌 (켜 두면 상자를 더하거나 창 크기를 바꿔도 자동으로 다시 맞춤) */
+const fitTitle = () => (B.fit ? '한눈에 보기 끄기 (원래 크기로)' : '한눈에 보기 — 모든 내용이 한 화면에 들어오게 줄여서 보여요');
+const fitBtn = () => { const b = h('button', { class: 'sm has-ic ic-only bd-fit' + (B.fit ? ' primary' : ''), 'data-noic': '1', title: fitTitle(), onclick: () => { B.fit = !B.fit; b.classList.toggle('primary', B.fit); b.title = fitTitle(); place(); } }, APP.icon('picfit'), '한눈에 보기'); return b; };
 const def = () => ({ items: [], layouts: {}, cfg: { showSubmit: false, submitIds: [], showEvents: false }, events: [], locked: false });
 const uid = () => 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 const PERIODS = [1, 2, 3, 4, 5, 6];
@@ -336,8 +339,15 @@ function place() {
     cur[it.id] = { x: p.x, y: p.y, w: p.w, ...(p.h ? { h: p.h } : {}) };
   });
   z = Math.max(0.15, Math.min(z, 3));   // 화면 너비에 비례해서 전체 크기를 줄이거나 키움 (배치는 그대로)
-  B.inner.style.zoom = z;
-  B.cur = cur; B.z = z; B.auto = auto;
+  let zv = z;   // 지금 화면에 보이는 배율 (한눈에 보기를 켜면 z보다 더 줄어듦. 저장되는 배치의 기준 배율 z는 그대로)
+  if (B.fit && B.data.items.length) {
+    let l = 0, t = 0, r = 0, b = 0;
+    B.data.items.forEach((it) => { const p = cur[it.id], el = els[it.id]; if (!p || !el) return; l = Math.min(l, p.x); t = Math.min(t, p.y); r = Math.max(r, p.x + p.w); b = Math.max(b, p.y + (el.offsetHeight || p.h || 0)); });
+    const zf = Math.min(W / (r - l + 24), H / (b - t + 24));
+    if (isFinite(zf) && zf > 0) zv = Math.min(z, Math.max(0.15, zf));
+  }
+  B.inner.style.zoom = zv;
+  B.cur = cur; B.z = zv; B.zBase = z; B.auto = auto;
   // 처음 자동 정렬한 배치나 새로 생긴 상자 자리도 계정에 저장해서 다음에 열 때 그대로
   if (B.data.items.length && (!M || B.data.items.some((it) => cur[it.id] && !M[it.id]))) {
     const m = M || { _w: W, _z: z };
@@ -345,6 +355,7 @@ function place() {
     B.data.layouts = { [MAINK]: m }; save();
   }
   sizeInner(); updateGbox();
+  if (B.fit) { B.canvas.scrollLeft = 0; B.canvas.scrollTop = 0; }
 }
 /* 보드는 끝없이 넓음: 화면 밖으로 치운 상자까지 스크롤(또는 바탕을 끌어서)로 볼 수 있게 크기 맞추기 */
 function sizeInner(extraX, extraY) {
@@ -358,7 +369,7 @@ function sizeInner(extraX, extraY) {
 /* 이 화면 크기의 배치로 지금 모습을 저장 (끌기·크기 바꾸기 시작할 때) */
 function pin() {
   const M = mainLayout(); if (M) return M;
-  B.data.layouts = { [MAINK]: { ...JSON.parse(JSON.stringify(B.cur || {})), _w: B.canvas.clientWidth, _z: B.z || 1 } };
+  B.data.layouts = { [MAINK]: { ...JSON.parse(JSON.stringify(B.cur || {})), _w: B.canvas.clientWidth, _z: B.zBase || B.z || 1 } };
   return B.data.layouts[MAINK];
 }
 
@@ -915,7 +926,7 @@ function drawHead() {
       : h('b', { class: 'bd-name' }, '학급보드판'),
     ...(d.locked ? [] : [h('button', { class: 'sm', onclick: addText }, '+ 글상자'), h('button', { class: 'sm', onclick: () => fileIn.click() }, '+ 이미지'), fileIn, grpBtns = h('span', { class: 'bd-grp' })]),
     h('div', { style: 'flex:1' }),
-    ...(d.locked ? [newWin()] : [h('button', { class: 'sm', onclick: settings }, '설정'), newWin(), h('button', { class: 'sm', title: '열에 맞춰 다시 정렬', onclick: () => { pushUndo(); d.layouts = {}; save(); render(); } }, '자동정렬'),
+    ...(d.locked ? [newWin(), fitBtn()] : [h('button', { class: 'sm', onclick: settings }, '설정'), newWin(), fitBtn(), h('button', { class: 'sm', title: '열에 맞춰 다시 정렬', onclick: () => { pushUndo(); d.layouts = {}; save(); render(); } }, '자동정렬'),
       h('button', { class: 'sm', title: '빈 보드를 새로 만들어요 (지금 보드는 그대로 남아요)', onclick: addBoard }, '+ 보드 추가')]),
     h('button', { class: 'sm has-ic ic-only' + (d.locked ? ' primary' : ''), 'data-noic': '1', title: d.locked ? '보드 잠김 (눌러서 풀기)' : '보드 열림 — 잠그면 학생이 보드를 고칠 수 없어요', onclick: () => { d.locked = !d.locked; save(); render(); } }, APP.lockIc(d.locked)));
 }
@@ -966,5 +977,5 @@ APP.pages.board = () => {
 let fitPanel = null;
 window.addEventListener('pagehide', () => { flush(); });
 window.addEventListener('resize', () => { if (fitPanel) fitPanel(); });
-document.addEventListener('fullscreenchange', () => { document.querySelectorAll('.bd-fs').forEach((b) => { b.title = fsTitle(); }); setTimeout(() => { if (fitPanel) fitPanel(); }, 60); });
+document.addEventListener('fullscreenchange', () => { document.querySelectorAll('.bd-fs').forEach((b) => { b.title = fsTitle(); const ic = b.querySelector('svg'); if (ic) ic.replaceWith(APP.icon(document.fullscreenElement ? 'fsexit' : 'newwin')); }); setTimeout(() => { if (fitPanel) fitPanel(); }, 60); });
 })();

@@ -482,6 +482,21 @@ async function genSubjView(redraw) {
     empty: ctx.pool.length ? '' : `"${sb.name}" 과목의 교과 평어가 없어요. "평어 관리 → 교과 평어"에서 먼저 입력해 주세요.`,
     one: (num, n, used) => subjOne(num, n, ctx, sb, used),
     cands: (num) => { const ok = nameCheck(num); return ctx.pool.filter((r) => ok(r.text)).map((r) => { const it = sb.items.find((x) => x.id === r.itemId); return { id: r.id, text: r.text, label: `${it ? it.name : '?'}·${ctx.labels[r.band]}` }; }); },
+    // 내보내기: 스프레드시트 하나에 과목마다 시트 하나씩 (국어, 수학, …)
+    exportAll: async () => {
+      await load(subs.map((x) => K.gSubj(s, x.id)));
+      const Rs = roster(), sheets = [], missing = [];
+      for (const x of subs) {
+        const g2 = CM.kv[K.gSubj(s, x.id)];
+        if (!g2) { missing.push(x.name || '(이름 없음)'); continue; }
+        const cx = await subjContext(x);
+        sheets.push({ name: x.name || '과목', rows: [['번호', '이름', '평균 성적', '평어', '글자 수'], ...Rs.map((st) => {
+          const row = g2.rows[st.num] || { parts: [] }, av = cx.avgOf(st.num);
+          return [st.num, st.name, av == null ? '' : G().fmt(av), joinParts(row.parts), charLen(joinParts(row.parts))];
+        })] });
+      }
+      return { title: `${s}학기 교과 평어 ${APP.today()}`, sheets, missing };
+    },
     exportHead: ['번호', '이름', '평균 성적', '평어', '글자 수'], exportRow: (st, row) => [st.num, st.name, ctx.avgOf(st.num) == null ? '' : G().fmt(ctx.avgOf(st.num)), joinParts(row.parts), charLen(joinParts(row.parts))],
     title: `${s}학기 교과 평어_${sb.name}`
   });
@@ -520,6 +535,14 @@ async function genCCView(redraw) {
   // 날짜별 보기: 날짜를 누르면 그 날짜의 문장만 모아 보여 줘요
   const dateChips = h('div', { class: 'chips cm-datechips', style: 'margin:0' }, h('button', { type: 'button', class: 'chip' + (CM.ccDate ? '' : ' active'), onclick: () => { CM.ccDate = ''; redraw(); } }, '전체'),
     dates.map((x) => h('button', { type: 'button', class: 'chip' + (CM.ccDate === x ? ' active' : ''), title: x, onclick: () => { CM.ccDate = CM.ccDate === x ? '' : x; redraw(); } }, md(x))));
+  const ccTable = (g2, Rs) => {
+    const parts = (st) => ((g2.rows[st.num] || {}).parts || []), mx = Math.max(1, ...Rs.map((st) => parts(st).length));
+    const head = ['번호', '이름', ...Array.from({ length: mx }, (_, i) => [`날짜${i + 1}`, `문장${i + 1}`]).flat(), '합친 평어', '글자 수'];
+    return [head, ...Rs.map((st) => {
+      const ps = parts(st), cells = Array.from({ length: mx }, (_, i) => (ps[i] ? [md(ps[i].date).replace('-', ''), ps[i].text] : ['', ''])).flat();
+      return [st.num, st.name, ...cells, joinParts(ps), charLen(joinParts(ps))];
+    })];
+  };
   return genTable({
     key, redraw, kind: 'cc', head: [subjSel, h('span', { class: 'muted' }, '날짜별 보기'), dateChips],
     extraCol: ['날짜', (num, row) => (row && row.parts.length ? row.parts.map((p) => h('span', { class: 'cm-date' + (CM.ccDate && p.date === CM.ccDate ? ' hit' : '') }, md(p.date))) : '-')],
@@ -527,15 +550,14 @@ async function genCCView(redraw) {
     empty: pool.length ? '' : `"${subj}" 과목의 창체 평어가 없어요. "평어 관리 → 창체 평어"에서 먼저 입력해 주세요.`,
     one: (num, n, used) => ccOne(num, n, pool, used),
     cands: (num) => { const ok = nameCheck(num); return pool.filter((r) => ok(r.text)).map((r) => ({ ...r, label: md(r.date) })); },
-    // 내보내기: 날짜1 · 문장1 · 날짜2 · 문장2 … 합친 평어 · 글자 수
-    exportTable: (g2, Rs) => {
-      const parts = (st) => ((g2.rows[st.num] || {}).parts || []), mx = Math.max(1, ...Rs.map((st) => parts(st).length));
-      const head = ['번호', '이름', ...Array.from({ length: mx }, (_, i) => [`날짜${i + 1}`, `문장${i + 1}`]).flat(), '합친 평어', '글자 수'];
-      return [head, ...Rs.map((st) => {
-        const ps = parts(st), cells = Array.from({ length: mx }, (_, i) => (ps[i] ? [md(ps[i].date).replace('-', ''), ps[i].text] : ['', ''])).flat();
-        return [st.num, st.name, ...cells, joinParts(ps), charLen(joinParts(ps))];
-      })];
+    // 내보내기: 스프레드시트 하나에 영역마다 시트 하나씩 (자율, 동아리, 진로), 각 시트는 날짜1 · 문장1 · 날짜2 · 문장2 … 합친 평어 · 글자 수
+    exportAll: async () => {
+      await load(subs.map((n) => K.gCC(s, n)));
+      const Rs = roster(), sheets = [], missing = [];
+      subs.forEach((n) => { const g2 = CM.kv[K.gCC(s, n)]; if (!g2) missing.push(n); else sheets.push({ name: n, rows: ccTable(g2, Rs) }); });
+      return { title: `${s}학기 창체 평어 ${APP.today()}`, sheets, missing };
     },
+    exportTable: (g2, Rs) => ccTable(g2, Rs),
     title: `${s}학기 창체 평어_${subj}`
   });
 }
@@ -618,15 +640,24 @@ function genTable(o) {
     if (g && !await uiConfirm(`문장 수를 ${v}개로 바꾸면 모든 학생의 평어를 새로 조합해요. 계속할까요?`)) { e.target.value = n; return; }
     CM.n[nKind] = v; runAll(v); o.redraw();
   } }, Array.from({ length: 6 }, (_, i) => i + 1).filter((v) => v >= (o.minN || 1)).map((v) => h('option', { value: v, selected: v === n }, `${v}문장`)));
-  const expBtn = h('button', { disabled: !g, onclick: async () => {
-    const rows = o.exportTable ? o.exportTable(g, R) : [o.exportHead, ...R.map((st) => o.exportRow(st, g.rows[st.num] || { parts: [] }))];
-    const title = `${o.title} ${APP.today()}`;
+  const expBtn = h('button', { disabled: !g, title: o.exportAll ? '스프레드시트 파일 하나에, 과목(영역)마다 시트를 나눠서 담아요' : '', onclick: async () => {
     try {
-      if (APP.DEMO) { APP.xl.saveBlob(APP.xl.buildXlsx([{ name: '평어', rows }]), title + '.xlsx'); toast('데모 모드라서 엑셀 파일로 내려받았어요'); return; }
-      expBtn.disabled = true; const j = await api('exportSheet', { title, sheets: [{ name: '평어', rows }] });
+      expBtn.disabled = true;
+      let title, sheets;
+      if (o.exportAll) {   // 교과·창체: 파일 하나에 과목(영역)별로 시트를 나눔
+        const r = await o.exportAll();
+        if (!r.sheets.length) { toast('내보낼 평어가 아직 없어요. 각 과목에서 평어를 먼저 조합해 주세요.', true); return; }
+        title = r.title; sheets = r.sheets;
+        if (r.missing.length) toast(`평어를 아직 조합하지 않은 ${r.missing.length}곳(${r.missing.join(', ')})은 빠졌어요`);
+      } else {
+        const rows = o.exportTable ? o.exportTable(g, R) : [o.exportHead, ...R.map((st) => o.exportRow(st, g.rows[st.num] || { parts: [] }))];
+        title = `${o.title} ${APP.today()}`; sheets = [{ name: '평어', rows }];
+      }
+      if (APP.DEMO) { APP.xl.saveBlob(APP.xl.buildXlsx(sheets), title + '.xlsx'); toast('데모 모드라서 엑셀 파일로 내려받았어요'); return; }
+      const j = await api('exportSheet', { title, sheets });
       toast('구글 드라이브에 저장했어요'); window.open(j.url, '_blank', 'noopener');
     } catch (e) { toast(errMsg(e), true); } finally { expBtn.disabled = false; }
-  } }, '구글 스프레드시트로 내보내기');
+  } }, o.exportAll ? '구글 스프레드시트로 내보내기 (전체)' : '구글 스프레드시트로 내보내기');
   const state = g ? h('span', { class: 'cm-genstate ' + (CM.dirty[key] ? 'cm-unsaved' : 'muted') }, CM.dirty[key] ? '저장 중…' : (g.savedAt ? '자동 저장됨' : '')) : null;
   const top = h('div', { class: 'card' },
     h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, ...o.head, h('span', { class: 'muted' }, '조합할 문장 수'), nSel,
