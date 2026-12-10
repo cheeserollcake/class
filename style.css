@@ -1339,3 +1339,14 @@ body.cz-dragging, body.cz-dragging * { cursor: grabbing !important; user-select:
 .cz-br.v .cz-bms.has-third, .cz-br.v.big .cz-bms.has-third { gap: 300px; }
 .cz-bthird { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; z-index: 2; }
 .cz-br .cz-bthird .cz-bname, .cz-br.v.big .cz-bthird .cz-bname { position: static; align-self: center; background: transparent; margin-bottom: 6px; }
+
+/* 토너먼트: 참가자(왼쪽)와 순위표(오른쪽)가 화면을 반반 나눠 씀 (순위표 내용이 많으면 그만큼 더 넓게) */
+.cz-tcols { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(max-content, 1fr); gap: 12px; align-items: start; }
+.cz-tcols > .card { min-width: 0; }
+.cz-tcols .cz-rankcard { overflow-x: auto; }
+@media (max-width: 960px) { .cz-tcols { grid-template-columns: minmax(0, 1fr); } }
+.cz-entgrp + .cz-entgrp { margin-top: 12px; }
+.cz-entdv { display: flex; align-items: center; gap: 8px; margin: 2px 0 8px; font-size: 13px; }
+
+/* 로그인 곧 만료 안내 */
+.authsoon { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 9999; display: flex; align-items: center; gap: 12px; background: #1f2937; color: #fff; padding: 10px 14px; border-radius: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.25); font-size: 14px; max-width: calc(100vw - 24px); }

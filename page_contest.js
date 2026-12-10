@@ -155,6 +155,35 @@ function standings(c, dv) {
   let rank = 0; rows.forEach((r, k) => { const p = rows[k - 1]; if (!p || p.pts !== r.pts || p.diff !== r.diff || p.f !== r.f || p.w !== r.w) rank = k + 1; r.rank = rank; });
   return rows;
 }
+/* 토너먼트 순위: 진 라운드로 순위가 정해져요 (결승 진출·우승, 3·4위전, 4강·8강 탈락 …) */
+function tourStandings(c, br) {
+  const R = br.rounds.length, dv = br.dv, SL = slotsOf(c, dv).filter((x) => x != null);
+  const T = new Map(SL.map((i) => [i, { i, p: 0, w: 0, l: 0, f: 0, a: 0, elim: null, rank: null, label: '진행 중' }]));
+  const tally = (x, r) => {
+    if (!x || x.bye || !x.res) return;
+    const A = T.get(x.a), B = T.get(x.b); if (!A || !B) return;
+    A.p++; B.p++;
+    if (x.res.sa != null) { A.f += x.res.sa; A.a += x.res.sb; B.f += x.res.sb; B.a += x.res.sa; }
+    if (x.res.w === 'a') { A.w++; B.l++; if (r != null) B.elim = r; } else if (x.res.w === 'b') { B.w++; A.l++; if (r != null) A.elim = r; }
+  };
+  br.rounds.forEach((ms, r) => ms.forEach((x) => tally(x, r)));
+  tally(br.third, null);
+  T.forEach((t) => {
+    if (br.final.w === t.i) { t.rank = 1; t.label = '우승'; return; }
+    if (t.elim == null) return;   // 아직 안 졌음 = 진행 중
+    if (t.elim === R - 1) { t.rank = 2; t.label = '준우승'; return; }
+    if (t.elim === R - 2) {
+      const th = br.third && br.third.res ? br.third.res.w : null;
+      if (th) { const won = (th === 'a' ? br.third.a : br.third.b) === t.i; t.rank = won ? 3 : 4; t.label = won ? '3위' : '4위'; }
+      else { t.rank = 3; t.label = '4강'; }
+      return;
+    }
+    t.rank = 2 ** (R - t.elim - 1) + 1; t.label = `${br.rounds[t.elim][0].name} 탈락`;
+  });
+  const rows = [...T.values()].map((t) => ({ ...t, diff: t.f - t.a }));
+  rows.sort((x, y) => (x.rank == null ? 0 : 1) - (y.rank == null ? 0 : 1) || (x.rank || 0) - (y.rank || 0) || y.w - x.w || y.diff - x.diff || y.f - x.f || x.i - y.i);
+  return rows;
+}
 const scText = (c, r) => (!r ? 'vs' : c.scoring === 'wdl' ? (r.w === 'a' ? '승 : 패' : r.w === 'b' ? '패 : 승' : '무 : 무') : `${r.sa} : ${r.sb}`);
 
 /* ---------- 저장 (경기·기록을 짧게 줄여서) ---------- */
@@ -774,10 +803,19 @@ function compView(c, redraw) {
     h('div', { class: 'cz-prog' }, bar(pct, icOf(c)), h('b', { class: 'cz-pct' }, pct + '%'), champ ? h('span', { class: 'cz-champ' }, `🏆 우승 ${champ}`) : null));
 
   // 참가자 카드
-  const ent = isL && c.unit === 'individual' ? null : h('section', { class: 'card' }, h('div', { class: 'cz-ch' }, h('b', null, '참가자'), h('span', { class: 'muted' }, c.entrants.length)),
-    h('div', { class: 'cz-ents' + (c.unit === 'team' ? ' team' : '') }, c.entrants.map((e, i) => h('button', { type: 'button', class: 'cz-ent' + (out[i] ? ' out' : '') + (big[i] ? ' big' : ''), onclick: (ev) => menu(ev, i) },
-      big[i] ? h('span', { class: 'fire' }, '🔥') : null, e.sub ? h('small', null, e.sub) : null, h('b', null, e.name),
-      c.unit === 'team' && e.members.length ? h('span', { class: 'cz-mems' }, e.members.map(stu).filter(Boolean).map((s) => h('i', { class: gcls(s.gender) }, s.name))) : null))),
+  // 이름순(1팀, 2팀, … 10팀)으로 정렬하고, 남녀 따로 하는 대회는 남자부·여자부로 나눠서 보여 줌 (대진·기록 번호는 그대로)
+  const entOrder = (ids) => ids.slice().sort((x, y) => {
+    const a = c.entrants[x], b = c.entrants[y], na = parseInt(a.sub, 10), nb = parseInt(b.sub, 10);
+    if (c.unit === 'individual' && !isNaN(na) && !isNaN(nb)) return na - nb;
+    return String(a.name).localeCompare(String(b.name), 'ko', { numeric: true }) || x - y;
+  });
+  const entBtn = (i) => { const e = c.entrants[i]; return h('button', { type: 'button', class: 'cz-ent' + (out[i] ? ' out' : '') + (big[i] ? ' big' : ''), onclick: (ev) => menu(ev, i) },
+    big[i] ? h('span', { class: 'fire' }, '🔥') : null, e.sub ? h('small', null, e.sub) : null, h('b', null, e.name),
+    c.unit === 'team' && e.members.length ? h('span', { class: 'cz-mems' }, e.members.map(stu).filter(Boolean).map((s) => h('i', { class: gcls(s.gender) }, s.name))) : null); };
+  const entGroups = c.split ? ['m', 'f'].map((dv) => [dv, entOrder(c.entrants.map((_, i) => i).filter((i) => divOf(c, i) === dv))]).filter((g) => g[1].length) : [['', entOrder(c.entrants.map((_, i) => i))]];
+  const ent = isL && c.unit === 'individual' ? null : h('section', { class: 'card cz-entcard' }, h('div', { class: 'cz-ch' }, h('b', null, '참가자'), h('span', { class: 'muted' }, c.entrants.length)),
+    entGroups.map(([dv, ids]) => h('div', { class: 'cz-entgrp' }, dv ? h('div', { class: 'cz-entdv' }, h('span', { class: 'cz-badge dv-' + dv }, DIVN[dv]), h('span', { class: 'muted' }, ids.length)) : null,
+      h('div', { class: 'cz-ents' + (c.unit === 'team' ? ' team' : '') }, ids.map(entBtn)))),
     h('p', { class: 'muted', style: 'font-size:12px;margin:8px 0 0' }, '이름을 누르면 오늘 불참이나 빅매치를 정할 수 있어요.'));
 
   // 경기 한 줄
@@ -844,7 +882,21 @@ function compView(c, redraw) {
         k === 0 ? h('span', { class: 'muted cz-draghint' }, '첫 경기의 이름(또는 부전승 칸)을 끌어서 다른 자리에 놓으면 서로 바뀌어요 · 휴대폰은 길게 누른 뒤 끌기') : null),
       hScroll(bracketEl(c, b, nm, open, null, onSwap(b.dv))))));
   }
-  return h('div', { class: 'cz-view' }, head, ent, main);
+  let top = ent;
+  if (!isL) {
+    const showFA = c.scoring !== 'wdl';
+    const tbl = (b) => { const rows = tourStandings(c, b); return [h('div', { class: 'cz-ch' }, h('b', null, b.dv ? `${DIVN[b.dv]} 순위표` : '순위표')),
+      h('div', { class: 'cz-scroll' }, h('table', { class: 'cz-rank' },
+        h('thead', null, h('tr', null, ['순위', '참가자', '경기', '승', '패', ...(showFA ? ['득', '실', '차'] : []), '성적'].map((t, k) => h('th', { class: k === 1 ? 'l' : '' }, t)))),
+        h('tbody', null, rows.map((r) => h('tr', { class: r.rank === 1 ? 'top' : '' }, h('td', null, r.rank == null ? '-' : r.rank),
+          h('td', { class: 'l' }, h('button', { type: 'button', class: 'cz-rk' + (out[r.i] ? ' out' : ''), onclick: (e) => menu(e, r.i) }, nm(r.i), big[r.i] ? ' 🔥' : '', memEl(c, r.i))),
+          h('td', null, r.p), h('td', null, r.w), h('td', null, r.l), ...(showFA ? [h('td', null, r.f), h('td', null, r.a), h('td', null, (r.diff > 0 ? '+' : '') + r.diff)] : []),
+          h('td', { class: 'pts' }, r.label))))))]; };
+    const rankT = h('section', { class: 'card cz-rankcard' }, ...brs.flatMap((b, k) => [k ? h('div', { style: 'height:16px' }) : null, ...tbl(b)]),
+      h('p', { class: 'muted', style: 'font-size:12px;margin:10px 0 0;line-height:1.6' }, '진 경기의 라운드로 순위가 정해져요. 같은 라운드에서 진 팀은 같은 순위예요.', h('br'), '아직 지지 않은 팀은 "진행 중"이에요.'));
+    top = h('div', { class: 'cz-tcols' }, ent, rankT);
+  }
+  return h('div', { class: 'cz-view' }, head, top, main);
 }
 /* 토너먼트 경기 상자 */
 function bmBox(c, x, nm, open) {
@@ -1103,11 +1155,13 @@ APP.pages.contest = () => {
       redraw();
     };
     const create = () => wizard((c) => addContest(c));
-    // 예전 사이트 대회 한 번만 자동으로 넣기 (seed_contest.js)
-    if (window.PE_SEED && !APP.DEMO && roster().length && !C.seeding && !(C.index.seeded || []).includes(window.PE_SEED.id)) {
-      C.seeding = true; const { c } = fromPe(window.PE_SEED.league);
-      C.index.seeded = [...(C.index.seeded || []), window.PE_SEED.id];
-      await addContest(c, `예전 사이트의 "${c.name}" 대회를 옮겨 왔어요`); C.seeding = false; return;
+    // 예전 버전이 모든 계정에 자동으로 넣던 견본 대회(다른 학급 학생 이름과 점수가 든 '6학년 개인 리그')를 지움.
+    // 견본을 받은 계정(목록에 견본 표시가 있는 계정)에서만, 이름이 정확히 같은 대회만 지워요.
+    const junk = (C.index.seeded || []).includes('wq4aiv51') ? C.index.list.filter((x) => String(x.name).trim() === '6학년 개인 리그') : [];
+    if (junk.length && !C.purging) {
+      C.purging = true;
+      for (const x of junk) await dropEntry(x.id);
+      C.purging = false; toast('이 계정에 잘못 들어와 있던 견본 대회(다른 학급 자료)를 지웠어요'); return redraw();
     }
     const top = h('div', { class: 'cz-top' },
       h('div', { class: 'cz-chips-top' }, live.map((x) => { const pct = x.total ? Math.round(x.done / x.total * 100) : 0;

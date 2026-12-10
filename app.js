@@ -104,10 +104,11 @@ function clearPlan(t) {
 
 /* ---------- API (서버 / 데모) ---------- */
 let loginResolve = null;
+const WRITES = new Set(['kvSet', 'kvDel', 'saveBoard', 'deleteBoard', 'saveRoster', 'saveSeat', 'changePw']);
 async function api(action, data = {}) {
   if (DEMO) return demoApi(action, { pw: S.pw, ...data });
   for (let i = 0; i < 2; i++) {
-    try { return await APP.google.api(action, { pw: S.pw, ...data }); }
+    try { const r = await APP.google.api(action, { pw: S.pw, ...data }); if (WRITES.has(action)) announce(action, data); return r; }
     catch (e) { if (e.message === 'AUTH' && i === 0) { await relogin(); continue; } throw e; }
   }
   throw new Error('AUTH');
@@ -184,17 +185,20 @@ function showLogin(msg) {
     h('div', { class: 'muted', style: 'margin-top:14px;font-size:12px;line-height:1.6' }, '데모는 연습용이에요. 이 브라우저에만 임시로 저장되고 구글 계정과는 연결되지 않아요.'),
     h('div', { class: 'login-links' }, h('a', { href: 'about.html' }, '앱 소개'), h('a', { href: 'privacy.html' }, '개인정보처리방침'), h('a', { href: 'terms.html' }, '이용약관')))));
 }
+let reloginP = null;
 function relogin() {
-  return new Promise((res) => {
+  if (reloginP) return reloginP;   // 동시에 여러 저장이 막혀도 로그인 창은 하나만
+  reloginP = new Promise((res) => {
     const err = h('div', { class: 'err', style: 'min-height:20px;margin-top:8px' });
     const btn = h('button', { class: 'primary big', onclick: async () => {
       btn.disabled = true; err.textContent = '';
-      try { const r = await APP.google.login({ prompt: '', hint: S.email }); if (r.changed) return location.reload(); ov.remove(); res(); }
+      try { const r = await APP.google.login({ prompt: '', hint: S.email }); if (r.changed) return location.reload(); ov.remove(); const sb = document.getElementById('authsoon'); if (sb) sb.remove(); res(); }
       catch (e) { err.textContent = errMsg(e); btn.disabled = false; }
     } }, '다시 로그인');
     const ov = h('div', { class: 'overlay', id: 'relogin' }, h('div', { class: 'login-card' }, h('h1', null, '학급관리'), h('p', null, '로그인 시간이 지났어요. 다시 로그인하면 하던 작업이 이어져요.'), btn, err));
     document.body.append(ov);
-  });
+  }).finally(() => { reloginP = null; });
+  return reloginP;
 }
 
 /* 예전에 데모 모드로 저장해 둔 내용을 내 계정으로 가져오기 */
@@ -979,21 +983,71 @@ function queueBoardSave(b) {
     updSave();
   }, 700);
 }
-/* 창을 떠났다 돌아오면(10초 이상) 다른 창에서 바뀐 내용을 다시 받아 옴: 학급보드판·제출확인 + 각 페이지가 들고 있던 자료 */
-let retAt = 0;
-const APP_REFRESH = [];
-document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState === 'hidden') { retAt = Date.now(); return; }
-  if (!retAt || Date.now() - retAt < 10000 || !S.token || S.refreshing) return;
-  retAt = 0; S.refreshing = true;
-  try {
-    if (Object.keys(boardPending).length || S.rosterDirty) return;   // 저장 안 된 입력이 있으면 건드리지 않음
-    await flushPending();
-    for (const f of APP_REFRESH) { try { await f(); } catch (e) { /* 다음에 */ } }
-    const j = await api('load'); S.boards = j.boards || []; if (!S.boards.some((b) => b.id === S.curBoard)) S.curBoard = S.boards.length ? S.boards[0].id : null;
-    renderPage();
-  } catch (e) { /* 다음에 */ } finally { S.refreshing = false; }
+/* ---- 전체화면 중에도 팝업·알림이 보이게 ----
+   전체화면은 그 요소 안의 것만 보여 줘서, body에 붙는 팝업(overlay)·알림(toast)·로그인 안내가 안 보였어요. 전체화면인 동안은 그 안으로 옮겨 붙임. */
+const fsMoved = new Set();
+const toFs = (n) => {
+  const fs = document.fullscreenElement;
+  if (!fs || !n || n.nodeType !== 1 || n.parentNode !== document.body || fs.contains(n) || /^(SCRIPT|STYLE|LINK)$/.test(n.tagName)) return;
+  fs.append(n); fsMoved.add(n);
+};
+new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach(toFs))).observe(document.body, { childList: true });
+document.addEventListener('fullscreenchange', () => {
+  if (document.fullscreenElement) [...document.body.children].forEach((n) => { if (n.classList.contains('overlay') || n.id === 'toast' || n.id === 'authsoon') toFs(n); });
+  else { fsMoved.forEach((n) => { if (n.isConnected) document.body.append(n); }); fsMoved.clear(); }
 });
+
+/* ---- 다른 창·기기가 바꾼 내용 알아채기 ----
+   · 같은 브라우저의 창끼리는 저장 직후 바로 신호를 주고받고(BroadcastChannel), 다른 브라우저·기기는 20초마다 가볍게 확인해요.
+   · 입력 중이거나 저장 안 된 내용이 있으면 건드리지 않고 다음 확인 때 다시 시도해요. */
+const bcCh = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('classapp-sync') : null;
+const APP_REFRESH = [], remoteKeys = new Set(); let remoteMeta = false, bcT = null;
+const baseKeyOf = (k) => String(k).replace(/::p\d+$/, '');
+function announce(action, data) {
+  try { if (bcCh) bcCh.postMessage({ t: 'chg', keys: (action === 'kvSet' || action === 'kvDel') ? [baseKeyOf(data.key)] : [], meta: !(action === 'kvSet' || action === 'kvDel') }); } catch (e) { /* 무시 */ }
+}
+if (bcCh) bcCh.onmessage = (m) => {
+  const d = m.data; if (!d || d.t !== 'chg') return;
+  (d.keys || []).forEach((k) => remoteKeys.add(k)); if (d.meta) remoteMeta = true;
+  clearTimeout(bcT); bcT = setTimeout(remoteApply, 1500);
+};
+const editingNow = () => { const a = document.activeElement; return !!a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable); };
+async function remoteApply() {
+  if (S.remoteBusy || DEMO || !S.token || (!remoteKeys.size && !remoteMeta)) return;
+  if (editingNow() || document.querySelector('.overlay') || Object.keys(boardPending).length || S.rosterDirty) return;   // 다음 확인 때 다시
+  S.remoteBusy = true;
+  const keys = [...remoteKeys], meta = remoteMeta; remoteKeys.clear(); remoteMeta = false;
+  try {
+    await flushPending();
+    await api('sync');
+    for (const f of APP_REFRESH) { try { await f(keys); } catch (e) { /* 다음에 */ } }
+    if (meta || keys.length) {
+      const j = await api('load');
+      S.boards = j.boards || []; if (!S.boards.some((b) => b.id === S.curBoard)) S.curBoard = S.boards.length ? S.boards[0].id : null;
+      S.roster = j.roster || S.roster; S.rosterDraft = null;
+      if (!(S.seatDraft && S.seatDirty && S.seatDirty())) { S.seat = normSeat(j.seat); S.seatDraft = null; }
+    }
+    renderPage();
+  } catch (e) { keys.forEach((k) => remoteKeys.add(k)); if (meta) remoteMeta = true; }
+  finally { S.remoteBusy = false; }
+}
+async function pollRemote() {
+  if (DEMO || !S.token || document.visibilityState === 'hidden') return;
+  try { const st = await APP.google.checkToken(); if (st === 'need') authSoon(APP.google.tokenLeft()); else if (st === 'refreshed' || st === 'ok') authOk(); } catch (e) { /* 무시 */ }
+  try { const r = await APP.google.api('stamps', { pw: S.pw }); (r.changed || []).forEach((k) => remoteKeys.add(baseKeyOf(k))); if (r.meta) remoteMeta = true; } catch (e) { /* 다음에 (로그인 안내는 저장할 때나 만료 직전에만 띄움) */ }
+  remoteApply();
+}
+setInterval(pollRemote, 20000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(pollRemote, 300); });
+window.addEventListener('focus', () => setTimeout(pollRemote, 300));
+/* 로그인 시간이 곧 끝날 때(몰래 갱신이 막힌 브라우저): 작업이 끊기기 전에 미리 다시 로그인하라고 알려 줌 */
+function authSoon(ms) {
+  if (document.getElementById('authsoon')) return;
+  const b = h('div', { id: 'authsoon', class: 'authsoon' }, h('span', null, ms > 0 ? '로그인 시간이 곧 끝나요. 지금 다시 로그인해 두면 작업이 끊기지 않아요.' : '로그인 시간이 지났어요. 다시 로그인해 주세요.'),
+    h('button', { class: 'sm primary', onclick: async () => { try { const r = await APP.google.login({ prompt: '', hint: S.email }); if (r.changed) return location.reload(); b.remove(); } catch (e) { toast(errMsg(e), true); } } }, '다시 로그인'));
+  document.body.append(b);
+}
+const authOk = () => { const b = document.getElementById('authsoon'); if (b) b.remove(); };
 function updSave() { const el = $('#saveState'); if (el) el.textContent = S.saveText; }
 
 let relayoutSub = null;
@@ -1194,7 +1248,18 @@ async function kvRead(keys) {
   }
   const o = {}; keys.forEach((k) => { try { o[k] = raw[k] == null || raw[k] === '' ? null : JSON.parse(raw[k]); } catch (e) { o[k] = null; } }); return o;
 }
-async function kvSet(key, obj) {
+/* 같은 항목의 저장은 한 번에 하나씩 순서대로: 앞의 저장이 끝나기 전에 다음 저장이 시작되면
+   서버에서 '옛 내용'을 읽어 합치다가 방금 저장한 내용을 되돌리는 문제가 있었어요. 기다리는 저장이 여럿이면 가장 최근 것만 보냄 */
+const qset = {};
+function kvSet(key, obj) {
+  const q = qset[key] || (qset[key] = { cur: null, next: null });
+  const run = (o) => { const p = kvSetNow(key, o); p.then(after, after); return p; };
+  const after = () => { q.cur = null; if (q.next) { const n = q.next; q.next = null; q.cur = run(n.obj); q.cur.then(n.res, n.rej); } };
+  if (!q.cur) { q.cur = run(obj); return q.cur; }
+  if (!q.next) { const n = { obj }; n.p = new Promise((a, b) => { n.res = a; n.rej = b; }); q.next = n; return n.p; }
+  q.next.obj = obj; return q.next.p;
+}
+async function kvSetNow(key, obj) {
   if (isObj(obj) && Object.prototype.hasOwnProperty.call(BASE, key)) {
     try {
       const t = (await kvRead([key]))[key], base = BASE[key] == null ? undefined : JSON.parse(BASE[key]);
@@ -1205,15 +1270,14 @@ async function kvSet(key, obj) {
     } catch (e) { /* 최신 값을 못 읽으면 그대로 저장 */ }
   }
   const s = typeof obj === 'string' ? obj : JSON.stringify(obj);
-  BASE[key] = s;
   const old = partCnt[key] || 0;
   if (s.length <= PART) {
-    await api('kvSet', { key, value: s });
+    await api('kvSet', { key, value: s }); BASE[key] = s;
   } else {
     const n = Math.ceil(s.length / PART);
     for (let i = 0; i < n; i++) await api('kvSet', { key: partKey(key, i), value: s.slice(i * PART, (i + 1) * PART) });
     await api('kvSet', { key, value: PMARK + n });   // 조각을 다 쓴 뒤에 목차를 바꿈 (중간에 끊겨도 예전 내용은 그대로)
-    partCnt[key] = n;
+    partCnt[key] = n; BASE[key] = s;
     for (let i = n; i < old; i++) await api('kvDel', { key: partKey(key, i) }).catch(() => {});
     return { ok: true };
   }
@@ -1230,7 +1294,7 @@ const APP = window.APP = {
   S, h, $, api, toast, errMsg, clone, byNum, ERR, gcls, DEMO, splitSents,
   pages: {}, onLock: [], onClear: [], clearPlan, subDisplayName: (st) => subDisplayName(st), byNum, queueBoardSave: (b) => queueBoardSave(b),
   renderPage: () => renderPage(), go: (id) => go(id), pageTool: (el) => pageTool(el), takeWidthBtn: () => takeWidthBtn(),
-  kvGet, kvSet, kvDel, onRefresh: (f) => APP_REFRESH.push(f),
+  kvGet, kvSet, kvDel, onRefresh: (f) => APP_REFRESH.push(f), authSoon, authOk,
   kvList: async (prefix) => (await api('kvList', { prefix })).keys.filter((x) => !isPartKey(x.key)),
   today: () => new Date().toLocaleDateString('sv-SE'),
   roster: () => S.roster.slice().sort(byNum),

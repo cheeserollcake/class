@@ -10,8 +10,14 @@ const { h, toast, errMsg } = APP;
 const keyOf = (id) => (id === 'main' ? 'board:main' : 'board:b:' + id);
 const B = { data: null, loading: null, imgs: {}, panel: null, canvas: null, focus: null, H: 0, index: null, cache: {} };
 APP._boardState = () => B;
-/* 지금 보는 학급보드판을 새 창(탭)으로 하나 더 열기 */
-const newWin = () => h('button', { class: 'sm has-ic ic-only', 'data-noic': '1', title: '새 창으로 열기', onclick: () => window.open(location.pathname + location.search + '#board', '_blank', 'noopener') }, APP.icon('newwin'), '새 창으로');   // 시험용
+/* 학급보드판만 전체화면으로 (옆 메뉴 없이 보드판과 위쪽 도구만 보이고, 그대로 고칠 수 있음. Esc로 나가기) */
+const fsTitle = () => (document.fullscreenElement ? '전체화면 끝내기 (Esc)' : '전체화면');
+const newWin = () => h('button', { class: 'sm has-ic ic-only bd-fs', 'data-noic': '1', title: fsTitle(), onclick: () => {
+  if (document.fullscreenElement) return document.exitFullscreen();
+  const w = (B.panel && B.panel.closest('.bd-page')) || B.panel;
+  if (w && w.requestFullscreen) w.requestFullscreen().catch(() => toast('이 브라우저에서는 전체화면을 쓸 수 없어요', true));
+  else toast('이 브라우저에서는 전체화면을 쓸 수 없어요', true);
+} }, APP.icon('newwin'), '전체화면');
 const def = () => ({ items: [], layouts: {}, cfg: { showSubmit: false, submitIds: [], showEvents: false }, events: [], locked: false });
 const uid = () => 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 const PERIODS = [1, 2, 3, 4, 5, 6];
@@ -20,15 +26,20 @@ const SIZES = [14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 80];
 const norm = (v) => { const d = Object.assign(def(), v || {}); d.cfg = Object.assign(def().cfg, d.cfg); return d; };
 
 async function load() {
-  if (B.data) return B.data;
+  if (B.data && !B.bad) return B.data;
   if (!B.loading) B.loading = (async () => {
     try {
       const v = await APP.kvGet(['board:index']);
       B.index = v['board:index'] && Array.isArray(v['board:index'].boards) && v['board:index'].boards.length ? v['board:index'] : { boards: [{ id: 'main', name: '보드 1' }], cur: 'main' };
       if (!B.index.boards.some((b) => b.id === B.index.cur)) B.index.cur = B.index.boards[0].id;
       const k = keyOf(B.index.cur), d = await APP.kvGet([k]);
-      B.data = B.cache[B.index.cur] = norm(d[k]);
-    } catch (e) { B.index = B.index || { boards: [{ id: 'main', name: '보드 1' }], cur: 'main' }; B.data = norm(null); }
+      B.data = B.cache[B.index.cur] = norm(d[k]); B.bad = false;
+    } catch (e) {
+      // 불러오기에 실패했을 때 빈 보드로 덮어써 버리지 않도록: 이 상태에서는 저장하지 않고, 다음에 열 때 다시 불러옴
+      B.index = B.index || { boards: [{ id: 'main', name: '보드 1' }], cur: 'main' }; B.data = norm(null); B.bad = true;
+      toast('학급보드판을 불러오지 못했어요. 저장은 하지 않아요. 잠시 뒤 이 메뉴를 다시 열어 주세요.', true);
+    }
+    B.loading = null;
     return B.data;
   })();
   return B.loading;
@@ -36,6 +47,7 @@ async function load() {
 let saveT = null;
 let savePend = null;
 function save() {
+  if (B.bad) { toast('보드를 불러오지 못한 상태라 저장하지 않았어요. 다시 열어 주세요.', true); return; }
   clearTimeout(saveT);
   try { captureShapes(); } catch (e) { /* 모양 기억 실패해도 저장은 */ }
   const id = B.index.cur, data = B.data;
@@ -51,11 +63,18 @@ const flushSave = () => { if (savePend) { clearTimeout(saveT); savePend(); } };
 window.addEventListener('pagehide', flushSave);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
 const saveIndex = () => APP.kvSet('board:index', B.index).catch((e) => toast(errMsg(e), true));
-async function flush() { if (saveT) { clearTimeout(saveT); saveT = null; try { await APP.kvSet(keyOf(B.index.cur), B.data); } catch (e) { /* 다음에 */ } } }
+async function flush() { if (B.bad) return; if (saveT) { clearTimeout(saveT); saveT = null; try { await APP.kvSet(keyOf(B.index.cur), B.data); } catch (e) { /* 다음에 */ } } }
+// 다른 창이 보드를 바꿨을 때: 내 쪽 저장을 먼저 끝내고, 다음 화면 그리기 때 서버의 최신 내용을 다시 읽음
+APP.onRefresh(async (keys) => {
+  if (keys && keys.length && !keys.some((k) => k === '*' || /^board:/.test(k))) return;
+  if (saveT || savePend) { clearTimeout(saveT); saveT = null; if (savePend) await savePend(); }
+  B.data = null; B.cache = {}; B.loading = null; B.bad = false;
+});
 async function switchTo(id) {
   await flush();
   B.index.cur = id; saveIndex(); B.focus = null;
-  if (!B.cache[id]) { try { const k = keyOf(id), d = await APP.kvGet([k]); B.cache[id] = norm(d[k]); } catch (e) { B.cache[id] = norm(null); } }
+  B.bad = false;
+  if (!B.cache[id]) { try { const k = keyOf(id), d = await APP.kvGet([k]); B.cache[id] = norm(d[k]); } catch (e) { B.cache[id] = norm(null); B.bad = true; toast('보드를 불러오지 못했어요. 저장은 하지 않아요.', true); } }
   B.data = B.cache[id]; render();
 }
 async function addBoard() {
@@ -898,7 +917,6 @@ function drawHead() {
     h('div', { style: 'flex:1' }),
     ...(d.locked ? [newWin()] : [h('button', { class: 'sm', onclick: settings }, '설정'), newWin(), h('button', { class: 'sm', title: '열에 맞춰 다시 정렬', onclick: () => { pushUndo(); d.layouts = {}; save(); render(); } }, '자동정렬'),
       h('button', { class: 'sm', title: '빈 보드를 새로 만들어요 (지금 보드는 그대로 남아요)', onclick: addBoard }, '+ 보드 추가')]),
-    h('button', { class: 'sm', title: '전체화면', onclick: () => { const w = B.panel.closest('.bd-page') || B.panel; document.fullscreenElement ? document.exitFullscreen() : (w.requestFullscreen && w.requestFullscreen()); } }, document.fullscreenElement ? '전체화면 끝' : '전체화면'),
     h('button', { class: 'sm has-ic ic-only' + (d.locked ? ' primary' : ''), 'data-noic': '1', title: d.locked ? '보드 잠김 (눌러서 풀기)' : '보드 열림 — 잠그면 학생이 보드를 고칠 수 없어요', onclick: () => { d.locked = !d.locked; save(); render(); } }, APP.lockIc(d.locked)));
 }
 function mount(ctx) {
@@ -948,5 +966,5 @@ APP.pages.board = () => {
 let fitPanel = null;
 window.addEventListener('pagehide', () => { flush(); });
 window.addEventListener('resize', () => { if (fitPanel) fitPanel(); });
-document.addEventListener('fullscreenchange', () => setTimeout(() => { if (fitPanel) fitPanel(); }, 60));
+document.addEventListener('fullscreenchange', () => { document.querySelectorAll('.bd-fs').forEach((b) => { b.title = fsTitle(); }); setTimeout(() => { if (fitPanel) fitPanel(); }, 60); });
 })();

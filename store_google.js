@@ -35,10 +35,51 @@ async function login(opts) {
   });
   const u = await (await gf('https://www.googleapis.com/oauth2/v3/userinfo')).json();
   const prev = email; email = String(u.email || '').toLowerCase();
-  keepSession();
+  keepSession(); scheduleRefresh();
   return { email, changed: !!prev && prev !== email };
 }
 const hasToken = () => !!token && Date.now() < tokenExp;
+/* 로그인 시간(최대 1시간)이 끝나기 전에 화면 없이 몰래 새 토큰을 받아 두기 → 작업 중에 로그인 창이 뜨는 일을 줄임.
+   (인프라이빗·시크릿 창처럼 몰래 받기가 막힌 경우에는 만료 6분 전부터 "다시 로그인" 안내가 뜸) */
+let refreshT = null, silentP = null;
+function trySilent() {
+  if (silentP) return silentP;
+  silentP = (async () => {
+    try {
+      if (!email && !token) return false;
+      await waitGis();
+      await new Promise((res, rej) => {
+        const tm = setTimeout(() => rej(new Error('timeout')), 15000);
+        const t = google.accounts.oauth2.initTokenClient({ client_id: clientId(), scope: SCOPE, hint: email || undefined,
+          callback: (r) => { clearTimeout(tm); if (r.error || !r.access_token) return rej(new Error(r.error || 'none')); token = r.access_token; tokenExp = Date.now() + (Number(r.expires_in || 3600) - 90) * 1000; keepSession(); res(); },
+          error_callback: (e) => { clearTimeout(tm); rej(new Error((e && e.type) || 'fail')); } });
+        t.requestAccessToken({ prompt: 'none' });
+      });
+      return true;
+    } catch (e) { return false; } finally { silentP = null; }
+  })();
+  return silentP;
+}
+function scheduleRefresh() {
+  clearTimeout(refreshT); if (!token) return;
+  refreshT = setTimeout(async () => {
+    if (await trySilent()) { scheduleRefresh(); if (APP.authOk) APP.authOk(); return; }
+    if (APP.authSoon) APP.authSoon(tokenExp - Date.now());
+    refreshT = setTimeout(async function again() { if (!token && !email) return; if (await trySilent()) { scheduleRefresh(); if (APP.authOk) APP.authOk(); } else refreshT = setTimeout(again, 90 * 1000); }, 90 * 1000);
+  }, Math.max(3000, tokenExp - Date.now() - 6 * 60 * 1000));
+}
+/* 만료가 가까운지(6분 이내) 확인하고 몰래 갱신해 봄: 'ok' 충분 / 'refreshed' 갱신함 / 'need' 직접 다시 로그인해야 함 / 'none' 로그인 전 */
+async function checkToken() {
+  if (!token && !email) return 'none';
+  if (tokenExp - Date.now() > 6 * 60 * 1000) return 'ok';
+  if (await trySilent()) { scheduleRefresh(); return 'refreshed'; }
+  return 'need';
+}
+// 같은 브라우저의 다른 창이 새 토큰을 받았으면 이 창도 그대로 씀
+window.addEventListener('storage', (e) => {
+  if (e.key !== 'g_sess' || !e.newValue) return;
+  try { const o = JSON.parse(e.newValue); if (o && o.t && o.x > tokenExp && (!email || o.e === email)) { token = o.t; tokenExp = o.x; if (!email) email = o.e || ''; scheduleRefresh(); if (APP.authOk) APP.authOk(); } } catch (x) { /* 무시 */ }
+});
 /* 로그인 유지: 구글 로그인 토큰(최대 1시간)을 이 브라우저에 보관해서
    새로고침하거나 새 창(학급보드판 "새 창으로")을 열어도 다시 로그인하지 않게 함 */
 const SESS_KEY = 'g_sess';
@@ -46,13 +87,14 @@ function keepSession() { try { localStorage.setItem(SESS_KEY, JSON.stringify({ t
 function restore() {
   try {
     const o = JSON.parse(localStorage.getItem(SESS_KEY) || 'null');
-    if (o && o.t && o.x > Date.now() + 60 * 1000) { token = o.t; tokenExp = o.x; email = o.e || ''; return true; }
+    if (o && o.t && o.x > Date.now() + 60 * 1000) { token = o.t; tokenExp = o.x; email = o.e || ''; scheduleRefresh(); return true; }
     localStorage.removeItem(SESS_KEY);
   } catch (e) { /* 없음 */ }
   return false;
 }
 function logout() {
   try { localStorage.removeItem(SESS_KEY); } catch (e) { /* 없음 */ }
+  clearTimeout(refreshT);
   const t = token; token = ''; tokenExp = 0; email = '';
   try { if (t && window.google && google.accounts && google.accounts.oauth2) google.accounts.oauth2.revoke(t, () => {}); } catch (e) { /* 무시 */ }
 }
@@ -61,11 +103,16 @@ function logout() {
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function gf(url, opt) {
   opt = opt || {};
-  if (!hasToken()) throw new Error('AUTH');
+  if (!hasToken() && !(await trySilent())) throw new Error('AUTH');
   for (let i = 0; i < 4; i++) {
     const r = await fetch(url, { ...opt, headers: { Authorization: 'Bearer ' + token, ...(opt.headers || {}) } });
     if (r.ok) return r;
-    if (r.status === 401) { token = ''; tokenExp = 0; try { localStorage.removeItem(SESS_KEY); } catch (e) { /* 없음 */ } throw new Error('AUTH'); }
+    if (r.status === 401) {
+      token = ''; tokenExp = 0;
+      if (i === 0 && await trySilent()) continue;   // 몰래 새 토큰을 받으면 그대로 다시 시도
+      try { localStorage.removeItem(SESS_KEY); } catch (e) { /* 없음 */ }
+      throw new Error('AUTH');
+    }
     if ((r.status === 429 || r.status >= 500) && i < 3) { await wait(1200 * (i + 1)); continue; }
     let msg = ''; try { msg = (await r.json()).error.message || ''; } catch (e) { /* 본문 없음 */ }
     const err = new Error(/has not been used|is disabled|accessNotConfigured|SERVICE_DISABLED/i.test(msg) ? 'APIOFF' : (r.status === 404 ? 'NOTFOUND' : r.status === 403 ? 'DENIED' : '구글 서버 오류 (' + r.status + ') ' + msg.slice(0, 120)));
@@ -141,7 +188,7 @@ async function fixHeaders() {
   localStorage.setItem(flag, '1');
 }
 function ensure(fresh) {
-  if (!hasToken()) return Promise.reject(new Error('AUTH'));
+  if (!hasToken()) return trySilent().then((ok) => (ok ? ensure(fresh) : Promise.reject(new Error('AUTH'))));
   const first = !ready;
   if (first) ready = (async () => { await findOrCreate(); await ensureTabs(); await readAll(); await fixHeaders(); })().catch((e) => { ready = null; throw e; });
   return fresh && !first ? ready.then(() => readAll()) : ready;
@@ -294,6 +341,7 @@ function readRoster(full) {
 const readBoards = () => rows.boards.filter((r) => r[0] !== '').map((r) => { let done = []; try { done = JSON.parse(r[3] || '[]'); } catch (e) { /* 빈 값 */ } let green = [], doneAt = {}; try { green = JSON.parse(r[5] || '[]'); } catch (e) { /* 빈 값 */ } try { doneAt = JSON.parse(r[6] || '{}'); } catch (e) { /* 빈 값 */ } return { id: r[0], title: r[1], locked: r[2] === 'Y', done, green, doneAt, created: Number(r[4]) || 0 }; });
 
 const kvRows = () => rows.data;
+const seenStamp = {}; let seenSigs = null, stampReady = false;   // 다른 창의 변경을 알아채기 위한 기준값
 async function importDemo(db) {
   await ensure();
   const o = { ok: true };
@@ -394,19 +442,21 @@ async function handle(action, d) {
   switch (action) {
     case 'unlock': await checkPw(d.pw); return { ok: true, roster: readRoster(true), defaultPw: isDefaultPw() };
     case 'saveRoster': {
+      seenSigs = null;
       await checkPw(d.pw); if (!Array.isArray(d.rows) || d.rows.length > 200) throw new Error('BAD');
       await replaceAll('roster', d.rows.map((r) => ROSTER_KEYS.map((k) => (r[k] == null ? '' : String(r[k]).slice(0, 500))))); return { ok: true };
     }
-    case 'saveSeat': await checkPw(d.pw); await setSetting('seat', JSON.stringify(d.seat)); return { ok: true };
+    case 'saveSeat': seenSigs = null; await checkPw(d.pw); await setSetting('seat', JSON.stringify(d.seat)); return { ok: true };
     case 'changePw': {
       await checkPw(d.pw); const np = String(d.newPw || ''); if (np.length < 6) throw new Error('SHORT');
       if (weakPw(np)) throw new Error('WEAK'); await storePw(np); return { ok: true };
     }
     case 'saveBoard': {
+      seenSigs = null;
       const b = d.board; if (!b || !b.id) throw new Error('BAD');
       await upsert('boards', 0, [String(b.id), String(b.title || '').slice(0, 200), b.locked ? 'Y' : 'N', JSON.stringify(b.done || []), String(b.created || Date.now()), JSON.stringify(b.green || []), JSON.stringify(b.doneAt || {})]); return { ok: true };
     }
-    case 'deleteBoard': await removeRow('boards', 0, String(d.id)); return { ok: true };
+    case 'deleteBoard': seenSigs = null; await removeRow('boards', 0, String(d.id)); return { ok: true };
     case 'kvGet': {
       await refreshIfOld();
       const keys = (d.keys || []).map(String); if (keys.some(isProt)) await checkPw(d.pw);
@@ -422,9 +472,26 @@ async function handle(action, d) {
       const key = String(d.key || ''); if (isProt(key)) await checkPw(d.pw);
       if (!/^[\w:.\- 가-힣]{1,120}$/.test(key)) throw new Error('BAD');
       const v = String(d.value); if (v.length > 45000) throw new Error('TOOBIG');
-      await upsert('data', 0, [key, v, String(Date.now())]); return { ok: true };
+      const stamp = String(Date.now());
+      await upsert('data', 0, [key, v, stamp]); seenStamp[key] = Number(stamp); return { ok: true };
     }
-    case 'kvDel': { const key = String(d.key || ''); if (isProt(key)) await checkPw(d.pw); await removeRow('data', 0, key); return { ok: true }; }
+    case 'kvDel': { const key = String(d.key || ''); if (isProt(key)) await checkPw(d.pw); await removeRow('data', 0, key); delete seenStamp[key]; return { ok: true }; }
+    case 'sync': await enqueue(async () => { await readAll(); }); return { ok: true };   // 다른 창이 바꾼 내용을 시트에서 다시 읽기
+    case 'stamps': {   // 다른 창·기기가 바꾼 게 있는지 가볍게 확인 (항목 이름·저장 시각과 작은 탭들의 지문만 읽음)
+      const rg = (tab, r) => 'ranges=' + A(T[tab].name, r);
+      const j = await gj(`${SHEETS}/${ssId}/values:batchGet?${rg('data', 'A2:A')}&${rg('data', 'C2:C')}&${rg('boards', 'A2:G')}&${rg('roster', 'A2:K')}&${rg('settings', 'A2:B')}`);
+      const V = (n) => (j.valueRanges[n] && j.valueRanges[n].values) || [], ks = V(0), us = V(1), cur = {};
+      ks.forEach((r, n) => { const k = r[0]; if (k == null || k === '') return; const u = Number((us[n] || [])[0]) || 0; if (!(k in cur) || u >= cur[k]) cur[k] = u; });
+      const sigs = { boards: JSON.stringify(V(2)), roster: JSON.stringify(V(3)), settings: JSON.stringify(V(4)) };
+      const changed = [];
+      if (stampReady) {
+        Object.keys(cur).forEach((k) => { if (!(k in seenStamp) || cur[k] > seenStamp[k]) changed.push(k); });
+        Object.keys(seenStamp).forEach((k) => { if (!(k in cur)) changed.push(k); });
+      }
+      const meta = !!(stampReady && seenSigs && (seenSigs.boards !== sigs.boards || seenSigs.roster !== sigs.roster || seenSigs.settings !== sigs.settings));
+      Object.keys(seenStamp).forEach((k) => { delete seenStamp[k]; }); Object.assign(seenStamp, cur); seenSigs = sigs; stampReady = true;
+      return { ok: true, changed, meta };
+    }
     case 'logsLoad': await checkPw(d.pw); await refreshIfOld(); return { ok: true, logs: rows.logs.filter((r) => r[0] !== '').map((r) => ({ id: r[0], date: r[1], content: r[2], names: r[3], created: Number(r[4]) || 0, tone: r[5] || '', pairs: (() => { try { return JSON.parse(r[6] || '{}'); } catch (e) { return {}; } })() })) };
     case 'logSave': {
       await checkPw(d.pw); const l = d.log; if (!l || !l.id || !/^\d{4}-\d{2}-\d{2}$/.test(String(l.date))) throw new Error('BAD');
@@ -452,7 +519,7 @@ async function handle(action, d) {
 }
 
 APP.google = {
-  clientId, setClientId: (v) => localStorage.setItem(CID_KEY, String(v || '').trim()), login, logout, hasToken, restore, importDemo,
+  clientId, setClientId: (v) => localStorage.setItem(CID_KEY, String(v || '').trim()), login, logout, hasToken, restore, importDemo, checkToken, tokenLeft: () => tokenExp - Date.now(),
   api: (action, data) => handle(action, data || {}),
   email: () => email
 };
