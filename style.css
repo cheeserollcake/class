@@ -1416,3 +1416,9 @@ body.cz-dragging, body.cz-dragging * { cursor: grabbing !important; user-select:
 .bw-star { border: 0; background: none; font-size: 20px; color: #d1d5db; cursor: pointer; padding: 0 1px; }
 .bw-star.on { color: #f59e0b; }
 @media (max-width: 760px) { .bw-grid { grid-template-columns: 1fr; } .bw-mid { flex-direction: row; justify-content: space-around; flex-wrap: wrap; } .bw-orders { grid-template-columns: 1fr; } .bw-score { font-size: 60px; } }
+
+.bw-sets { display: flex; gap: 8px; margin-bottom: 10px; }
+.bw-set { flex: 1; border: 2px solid var(--line); background: var(--surface); border-radius: 12px; padding: 8px 12px; font-weight: 800; font-size: 16px; cursor: pointer; }
+.bw-set small { font-weight: 600; opacity: .7; }
+.bw-set.m.on { background: #dbeafe; border-color: #3b82f6; color: #1e3a8a; }
+.bw-set.f.on { background: #fce7f3; border-color: #ec4899; color: #9d174d; }
