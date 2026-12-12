@@ -1259,8 +1259,10 @@ function kvSet(key, obj) {
   if (!q.next) { const n = { obj }; n.p = new Promise((a, b) => { n.res = a; n.rej = b; }); q.next = n; return n.p; }
   q.next.obj = obj; return q.next.p;
 }
+const lastSetAt = {};
 async function kvSetNow(key, obj) {
-  if (isObj(obj) && Object.prototype.hasOwnProperty.call(BASE, key)) {
+  // 이 창이 방금(20초 안에) 쓴 항목이면 서버 내용은 내가 쓴 그대로이므로 합치기용 읽기를 건너뜀 (점수를 연달아 올릴 때 요청 수를 줄임)
+  if (isObj(obj) && Object.prototype.hasOwnProperty.call(BASE, key) && Date.now() - (lastSetAt[key] || 0) > 20000) {
     try {
       const t = (await kvRead([key]))[key], base = BASE[key] == null ? undefined : JSON.parse(BASE[key]);
       if (t != null && !sameJ(t, base)) {
@@ -1272,12 +1274,12 @@ async function kvSetNow(key, obj) {
   const s = typeof obj === 'string' ? obj : JSON.stringify(obj);
   const old = partCnt[key] || 0;
   if (s.length <= PART) {
-    await api('kvSet', { key, value: s }); BASE[key] = s;
+    await api('kvSet', { key, value: s }); BASE[key] = s; lastSetAt[key] = Date.now();
   } else {
     const n = Math.ceil(s.length / PART);
     for (let i = 0; i < n; i++) await api('kvSet', { key: partKey(key, i), value: s.slice(i * PART, (i + 1) * PART) });
     await api('kvSet', { key, value: PMARK + n });   // 조각을 다 쓴 뒤에 목차를 바꿈 (중간에 끊겨도 예전 내용은 그대로)
-    partCnt[key] = n; BASE[key] = s;
+    partCnt[key] = n; BASE[key] = s; lastSetAt[key] = Date.now();
     for (let i = n; i < old; i++) await api('kvDel', { key: partKey(key, i) }).catch(() => {});
     return { ok: true };
   }

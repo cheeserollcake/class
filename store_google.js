@@ -104,7 +104,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function gf(url, opt) {
   opt = opt || {};
   if (!hasToken() && !(await trySilent())) throw new Error('AUTH');
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 6; i++) {
     const r = await fetch(url, { ...opt, headers: { Authorization: 'Bearer ' + token, ...(opt.headers || {}) } });
     if (r.ok) return r;
     if (r.status === 401) {
@@ -113,7 +113,7 @@ async function gf(url, opt) {
       try { localStorage.removeItem(SESS_KEY); } catch (e) { /* 없음 */ }
       throw new Error('AUTH');
     }
-    if ((r.status === 429 || r.status >= 500) && i < 3) { await wait(1200 * (i + 1)); continue; }
+    if ((r.status === 429 || r.status >= 500) && i < 5) { await wait((r.status === 429 ? 3000 : 1200) * (i + 1)); continue; }   // 구글의 분당 요청 한도(429)에 걸리면 잠시 쉬었다가 다시 시도
     let msg = ''; try { msg = (await r.json()).error.message || ''; } catch (e) { /* 본문 없음 */ }
     const err = new Error(/has not been used|is disabled|accessNotConfigured|SERVICE_DISABLED/i.test(msg) ? 'APIOFF' : (r.status === 404 ? 'NOTFOUND' : r.status === 403 ? 'DENIED' : '구글 서버 오류 (' + r.status + ') ' + msg.slice(0, 120)));
     err.status = r.status; throw err;
@@ -170,11 +170,13 @@ async function readAll() {
   const keys = Object.keys(T), qs = keys.map((k) => 'ranges=' + A(T[k].name, `A2:${T[k].cols}`)).join('&');
   const j = await gj(`${SHEETS}/${ssId}/values:batchGet?${qs}&valueRenderOption=FORMATTED_VALUE`);
   keys.forEach((k, i) => { rows[k] = ((j.valueRanges[i] && j.valueRanges[i].values) || []).map((r) => Array.from({ length: T[k].headers.length }, (_, c) => (r[c] == null ? '' : String(r[c])))); });
-  lastRead = Date.now();
+  lastRead = Date.now(); Object.keys(T).forEach((k) => { tabReadAt[k] = lastRead; });
 }
 /* 다른 창·기기에서 시트를 바꿨을 수 있으므로, 쓰기 직전에 그 탭을 시트에서 다시 읽어 와요 (줄 번호가 어긋나 엉뚱한 줄을 덮어쓰거나 지우는 일 방지) */
 let lastRead = 0;
+const tabReadAt = {};   // 탭을 마지막으로 시트에서 읽은(또는 내가 쓴) 시각 — 연달아 저장할 때 매번 다시 읽지 않으려고
 async function readTab(k) {
+  tabReadAt[k] = Date.now();
   const j = await gj(`${SHEETS}/${ssId}/values/${A(T[k].name, `A2:${T[k].cols}`)}?valueRenderOption=FORMATTED_VALUE`);
   rows[k] = (j.values || []).map((r) => Array.from({ length: T[k].headers.length }, (_, c) => (r[c] == null ? '' : String(r[c]))));
 }
@@ -203,8 +205,9 @@ async function deleteRowsAt(k, idxs) {
   await gf(`${SHEETS}/${ssId}:batchUpdate`, jsonOpt('POST', { requests: desc.map((i) => ({ deleteDimension: { range: { sheetId: sheetIds[T[k].name], dimension: 'ROWS', startIndex: i + 1, endIndex: i + 2 } } })) }));
   desc.forEach((i) => rows[k].splice(i, 1));
 }
+const freshTab = async (k) => { if (Date.now() - (tabReadAt[k] || 0) > 4000) await readTab(k); };
 const upsert = (k, keyCol, row) => enqueue(async () => {
-  await readTab(k);
+  await freshTab(k);
   const idx = []; rows[k].forEach((r, n) => { if (r[keyCol] === row[keyCol]) idx.push(n); });
   let i = idx.length ? idx[0] : rows[k].length;
   if (!idx.length) rows[k].push(row); else rows[k][i] = row;
@@ -212,7 +215,7 @@ const upsert = (k, keyCol, row) => enqueue(async () => {
   if (idx.length > 1) await deleteRowsAt(k, idx.slice(1));
 });
 const removeRow = (k, keyCol, key) => enqueue(async () => {
-  await readTab(k);
+  await freshTab(k);
   const idx = []; rows[k].forEach((r, n) => { if (r[keyCol] === key) idx.push(n); });
   if (idx.length) await deleteRowsAt(k, idx);
 });

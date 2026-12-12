@@ -256,7 +256,7 @@ let saveT = null, saveIdxT = null;
 function save(c) {
   C.cache[c.id] = c; C.unsaved = c;
   clearTimeout(saveT);
-  saveT = setTimeout(flushContest, 500);
+  saveT = setTimeout(flushContest, 1500);
   const it = C.index.list.find((x) => x.id === c.id);
   if (it) { const p = progress(c); Object.assign(it, { name: c.name, icon: c.icon || '', format: c.format, unit: c.unit, done: p.done, total: p.total, archived: !!c.archived }); saveIndex(); }
 }
@@ -266,13 +266,18 @@ async function flushContest() {
   const c = C.unsaved; if (!c) return;
   C.unsaved = null;
   try { await APP.kvSet(keyOf(c.id), pack(c)); }
-  catch (e) { C.unsaved = C.unsaved || c; toast(e.message === 'TOOBIG' ? '대회 기록이 너무 커서 저장하지 못했어요.' : '대회 기록을 저장하지 못했어요. ' + errMsg(e), true); }
+  catch (e) {
+    C.unsaved = C.unsaved || c; toast(e.message === 'TOOBIG' ? '대회 기록이 너무 커서 저장하지 못했어요.' : '대회 기록을 저장하지 못했어요. 잠시 뒤 다시 시도해요. (' + errMsg(e) + ')', true);
+    if (e.message !== 'TOOBIG') { clearTimeout(saveT); saveT = setTimeout(flushContest, 10000); }   // 구글 요청 한도 등 일시적인 오류면 10초 뒤 자동으로 다시 저장
+  }
 }
 window.addEventListener('pagehide', () => { flushContest(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushContest(); });
 /* 목록(contest:index)을 쓰기 전에 서버의 최신 목록과 합침: 다른 창에서 지운 대회를 되살리거나, 다른 창에서 만든 대회를 지우지 않게 */
 async function putIndex() {
-  let srv = null; try { srv = (await APP.kvGet(['contest:index']))['contest:index']; } catch (e) { /* 못 읽으면 내 목록 그대로 */ }
+  let srv = null;
+  if (Date.now() - (C.idxAt || 0) > 20000) { try { srv = (await APP.kvGet(['contest:index']))['contest:index']; } catch (e) { /* 못 읽으면 내 목록 그대로 */ } }   // 방금 쓴 뒤 20초 안이면 서버 목록을 다시 읽지 않음
+  C.idxAt = Date.now();
   if (srv && Array.isArray(srv.list)) {
     const sIds = new Set(srv.list.map((x) => x.id)), seen = C.seen || new Set();
     const keep = C.index.list.filter((x) => sIds.has(x.id) || !seen.has(x.id)), kIds = new Set(keep.map((x) => x.id));
@@ -294,7 +299,10 @@ async function saveNow(c) {
   if (C.unsaved === c) C.unsaved = null;
   try { await APP.kvSet(keyOf(c.id), pack(c)); await putIndex(); } catch (e) { toast(errMsg(e), true); }
 }
-function saveIndex() { clearTimeout(saveIdxT); saveIdxT = setTimeout(() => putIndex().catch((e) => toast(errMsg(e), true)), 400); }
+function saveIndex() { clearTimeout(saveIdxT); saveIdxT = setTimeout(flushIndex, 8000); }   // 목록의 진행률은 자주 안 써도 되니 8초에 한 번만
+function flushIndex() { clearTimeout(saveIdxT); saveIdxT = null; return putIndex().catch((e) => toast(errMsg(e), true)); }
+window.addEventListener('pagehide', () => { if (saveIdxT) flushIndex(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && saveIdxT) flushIndex(); });
 async function loadIndex() {
   const kv = await APP.kvGet(['contest:index']);
   C.index = kv['contest:index'] && Array.isArray(kv['contest:index'].list) ? kv['contest:index'] : { list: [], cur: null };
@@ -708,16 +716,24 @@ function bwTeamEdit(c, onDone) {
   rd();
 }
 /* 청백전 화면 */
+/* 점수를 올릴 때마다 화면 전체를 다시 그리면 스크롤이 튀어서 누르는 자리가 어긋나요 → 이 화면 안쪽만 다시 그림 */
 function bwView(c, redraw) {
+  const root = h('div', { class: 'cz-view' });
+  const render = () => root.replaceChildren(...bwBuild(c, redraw, render));
+  render();
+  return root;
+}
+function bwBuild(c, redraw, rerender) {
   const B = c.bw, X = bwCur(c), nm = (i) => (c.entrants[i] ? c.entrants[i].name : '?');
   if (X.cur == null || X.cur < 0 || X.cur >= X.games.length) X.cur = X.games.length - 1;
   const g = X.games[X.cur], S = bwCalc(c, g, X), latest = X.cur === X.games.length - 1, started = g.log.length > 0;
   const anyPts = bwSets(c).some((Y) => Y.games.some((x) => x.log.length));
-  const upd = () => { save(c); redraw(); };
+  const upd = () => { save(c); rerender(); };
   const addPoint = (t) => {
     if (!latest || S.ended) return;
     if (!g.log.length) { g.ord = X.teams.map((x) => x.order.slice()); g.every = B.every; g.size = B.size; g.target = B.target; }   // 시작하면 순서·규칙을 고정
     g.log.push(t); upd();
+    if (bwCalc(c, g, X).ended) { clearTimeout(saveT); saveNow(c); }   // 경기가 끝나면 바로 저장
   };
   const undo = () => { if (!latest || !g.log.length) return; g.log.pop(); if (!g.log.length) { delete g.ord; delete g.every; delete g.size; delete g.target; } upd(); };
   const capMark = (t, i) => (X.teams[t].cap === i ? ' 👑' : '');
@@ -756,9 +772,9 @@ function bwView(c, redraw) {
     return h('div', { class: 'bw-side t' + t + (S.win === t ? ' win' : '') },
       h('div', { class: 'bw-tn' }, T.name, S.win === t ? ' 🏆' : ''),
       h('div', { class: 'bw-score' }, S.sc[t]),
+      latest && !S.ended ? h('button', { type: 'button', class: 'bw-plus', onclick: () => addPoint(t) }, '+1 득점') : null,
       h('div', { class: 'bw-court' }, S.lineup[t].map((i, slot) => h('div', { class: 'bw-pl' }, h('small', null, `${slot + 1}번 자리`), h('b', null, nm(i) + capMark(t, i))))),
-      h('div', { class: 'bw-queue' }, h('small', null, '대기'), S.queue[t].length ? S.queue[t].map((i, j) => h('span', null, j ? ' → ' : '', nm(i))) : h('span', { class: 'muted' }, ' 없음 (교체 없이 계속)')),
-      latest && !S.ended ? h('button', { type: 'button', class: 'bw-plus', onclick: () => addPoint(t) }, '+1 득점') : null);
+      h('div', { class: 'bw-queue' }, h('small', null, '대기'), S.queue[t].length ? S.queue[t].map((i, j) => h('span', null, j ? ' → ' : '', nm(i))) : h('span', { class: 'muted' }, ' 없음 (교체 없이 계속)')));
   };
   const banner = S.ended ? h('div', { class: 'bw-banner win' }, `🏆 ${X.teams[S.win].name} 승리! (${S.sc[0]} : ${S.sc[1]})`, latest ? h('button', { class: 'sm primary', onclick: () => { X.games.push({ log: [] }); X.cur = X.games.length - 1; upd(); } }, '새 경기 시작') : null)
     : S.swapped ? h('div', { class: 'bw-banner swap' }, h('b', null, `🔄 교체! (합계 ${S.total}점)`),
@@ -769,7 +785,8 @@ function bwView(c, redraw) {
     h('div', { class: 'bw-next' }, S.ended ? '경기 끝' : `다음 교체까지 ${S.nextAt - S.total}점`),
     h('div', { class: 'bw-target muted' }, `${S.target}점 선취`),
     latest ? h('button', { class: 'sm', disabled: !started, onclick: undo }, '↩ 되돌리기') : null);
-  const board = h('section', { class: 'card bw-board' }, setTabs, tabs, h('div', { class: 'bw-grid' }, side(0), mid, side(1)), banner,
+  const board = h('section', { class: 'card bw-board' }, setTabs, tabs, h('div', { class: 'bw-grid' }, side(0), mid, side(1)),
+    h('div', { class: 'bw-bannerbox' }, banner || h('div', { class: 'bw-banner idle' }, S.ended ? '경기가 끝났어요' : `합계 ${S.total}점 · 다음 교체(합계 ${S.nextAt}점)까지 ${S.nextAt - S.total}점`)),
     // 득점 흐름: ●(청) ○(백), 교체 지점은 | 로 구분
     started ? h('div', { class: 'bw-flow' }, (() => { const el = []; let tot = 0; g.log.forEach((t) => { tot++; el.push(h('i', { class: 'bw-dot t' + t })); if (tot % S.every === 0 && !(S.ended && tot === g.log.length)) el.push(h('em', { class: 'bw-sep', title: '교체' }, '🔄')); }); return el; })()) : null);
 
@@ -795,7 +812,7 @@ function bwView(c, redraw) {
   const hist = X.games.length > 1 || g.log.length ? h('section', { class: 'card' }, h('div', { class: 'cz-ch' }, h('b', null, '경기 기록')),
     h('div', { class: 'bw-hist' }, X.games.map((x, i) => { const s = bwCalc(c, x, X); return h('button', { type: 'button', class: 'bw-hrow' + (i === X.cur ? ' on' : ''), onclick: () => { X.cur = i; upd(); } },
       h('b', null, `경기 ${i + 1}`), h('span', null, `${X.teams[0].name} ${s.sc[0]} : ${s.sc[1]} ${X.teams[1].name}`), h('span', { class: 'muted' }, s.win != null ? `${X.teams[s.win].name} 승` : x.log.length ? '진행 중' : '시작 전')); }))) : null;
-  return h('div', { class: 'cz-view' }, head, board, orderCard, statsCard, hist);
+  return [head, board, orderCard, statsCard, hist].filter(Boolean);
 }
 
 /* ---------- 대회 만들기 ---------- */

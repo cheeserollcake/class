@@ -1422,3 +1422,13 @@ body.cz-dragging, body.cz-dragging * { cursor: grabbing !important; user-select:
 .bw-set small { font-weight: 600; opacity: .7; }
 .bw-set.m.on { background: #dbeafe; border-color: #3b82f6; color: #1e3a8a; }
 .bw-set.f.on { background: #fce7f3; border-color: #ec4899; color: #9d174d; }
+
+/* 청백전: 누르는 자리가 안 움직이게 높이를 고정 */
+.bw-bannerbox { margin-top: 12px; min-height: 112px; display: flex; }
+.bw-bannerbox > .bw-banner { margin-top: 0; flex: 1; }
+.bw-banner.idle { background: #f3f4f6; color: #6b7280; font-size: 14px; justify-content: center; align-items: center; border: 1px dashed #d1d5db; text-align: center; }
+.bw-court { min-height: 78px; align-content: flex-start; }
+.bw-pl b { display: block; max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bw-queue { min-height: 42px; }
+.bw-flow { min-height: 24px; }
+@media (max-width: 760px) { .bw-bannerbox { min-height: 176px; } }
