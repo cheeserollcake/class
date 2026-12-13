@@ -320,25 +320,8 @@ function importRows(kind, rows) {
    문장 다듬기 (규칙 기반)
    ===================================================== */
 const clean = (t) => { t = String(t || '').replace(/\s+/g, ' ').trim(); if (!t) return ''; if (!/[.!?。]$/.test(t)) t += '.'; return t; };
-const POS_V = [
-  (t) => t,
-  (t) => (/(필요|요|노력)함\.$/.test(t) ? null : t.replace(/([가-힣])함\.$/, '$1하는 모습을 보임.')),
-  (t) => (/(필요|요|노력)함\.$/.test(t) ? null : t.replace(/([가-힣])함\.$/, '$1하는 태도가 돋보임.')),
-  (t) => (/(필요|요|노력)함\.$/.test(t) ? null : t.replace(/([가-힣])함\.$/, '$1하는 모습이 인상적임.'))
-];
-const NEG_V = [
-  (t) => t,
-  (t) => t.replace(/노력이 필요함\.$/, '노력을 기울인다면 더욱 성장할 것으로 기대됨.'),
-  (t) => t.replace(/필요함\.$/, '필요해 보임.'),
-  (t) => t.replace(/필요가 있음\.$/, '필요함.')
-];
-function vary(text, k, neg) {
-  const base = clean(text), V = neg ? NEG_V : POS_V;
-  if (!k) return base;
-  for (let i = 0; i < V.length; i++) { const v = V[(k + i) % V.length](base); if (v && v !== base) return v; }
-  return base;
-}
-const CONNECT = ['또한 ', '특히 ', '아울러 '];
+/* 입력해 둔 문장을 그대로 씀: 끝맺음(어미)을 바꾸거나 '또한·특히·아울러' 같은 이어 주는 말을 붙이지 않음 */
+const vary = (text) => clean(text);
 const joinParts = (parts) => parts.map((p) => p.text).join(' ');
 const charLen = (s) => [...s].length;
 /* 다른 학생 이름이 들어간 문장 거르기 */
@@ -447,27 +430,28 @@ function subjOne(num, n, ctx, sb, used) {
     return { it, idx, list, reason };
   });
   const hasScore = sb.items.some((it) => ctx.scoreOf(num, it) != null);
-  // 과목의 모든 평가기준을 섞어서, 한 바퀴 안에서는 같은 평가기준을 다시 쓰지 않고, 학급 전체에서 덜 쓴 문장부터
-  let round = new Set();
-  while (parts.length < n) {
-    let avail = items.filter((x) => !round.has(x.idx) && x.list.some((c) => !skip.has(c.id)));
-    if (!avail.length) { round = new Set(); avail = items.filter((x) => x.list.some((c) => !skip.has(c.id))); if (!avail.length) break; }
-    const p = pickMin(avail.flatMap((x) => x.list), used, skip); if (!p) break;
-    skip.add(p.cand.id); round.add(p.cand.idx); if (p.reuse) reused++;
-    parts.push({ id: p.cand.id, idx: p.cand.idx, text: vary(p.cand.text, p.reuse + (parts.length && Math.random() < 0.35 ? 1 : 0)) });
+  // ① 한 학생에게는 서로 다른 평가기준(성취기준)의 문장만 쓰고(같은 기준에서 2문장 금지),
+  // ② 학급 전체에서 평가기준이 고르게 쓰이도록 덜 쓴 기준부터 고른 뒤, 그 기준 안에서 덜 쓴 문장을 고르고,
+  // ③ 문장 순서는 무작위로 섞음
+  const remaining = items.filter((x) => x.list.length);
+  const itemKey = (x) => 'item:' + x.it.id;
+  while (parts.length < n && remaining.length) {
+    const m = Math.min(...remaining.map((x) => used.get(itemKey(x)) || 0));
+    const x = shuffle(remaining.filter((r) => (used.get(itemKey(r)) || 0) === m))[0];
+    remaining.splice(remaining.indexOf(x), 1);
+    const p = pickMin(x.list, used, skip); if (!p) continue;
+    used.set(itemKey(x), m + 1); skip.add(p.cand.id); if (p.reuse) reused++;
+    parts.push({ id: p.cand.id, item: x.it.id, text: vary(p.cand.text) });
   }
-  parts.sort((a, b) => a.idx - b.idx);   // 평가기준 순서대로 놓기
-  parts.forEach((p) => { delete p.idx; });
+  parts.splice(0, parts.length, ...shuffle(parts));
   if (parts.length < n) {
     if (!hasScore && ctx.avgOf(num) == null) why.push(`${sb.name} 성적이 입력되지 않음`);
     else {
       items.filter((x) => x.reason).forEach((x) => why.push(x.reason));
-      const total = items.reduce((a, x) => a + x.list.length, 0);
-      if (total && total < n) why.push(`쓸 수 있는 평어가 ${total}개뿐이라 ${n}문장을 채우지 못함`);
+      const usable = items.filter((x) => x.list.length).length;
+      if (usable && usable < n) why.push(`서로 다른 평가기준에서 쓸 수 있는 평어가 ${usable}개뿐이라 ${n}문장을 채우지 못함 (같은 기준의 문장은 한 학생에게 두 번 쓰지 않아요)`);
     }
   }
-  // 이어 주는 말은 한 문단에 한 번만
-  if (parts.length > 1 && Math.random() < 0.4) { const i = 1 + Math.floor(Math.random() * (parts.length - 1)); if (!/^(또한|특히|아울러|다만)/.test(parts[i].text)) parts[i].text = CONNECT[Math.floor(Math.random() * CONNECT.length)] + parts[i].text; }
   return { parts, reused, short: parts.length < n, why };
 }
 async function genSubjView(redraw) {
@@ -510,7 +494,7 @@ function ccOne(num, n, pool, used) {
     let p = pickMin(cands.filter((c) => !dates.has(c.date)), used, skip) || pickMin(cands, used, skip);
     if (!p) break;
     skip.add(p.cand.id); dates.add(p.cand.date); if (p.reuse) reused++;
-    parts.push({ id: p.cand.id, date: p.cand.date || '', text: vary(p.cand.text, p.reuse) });
+    parts.push({ id: p.cand.id, date: p.cand.date || '', text: vary(p.cand.text) });
   }
   parts.sort((a, b) => String(a.date || '9').localeCompare(String(b.date || '9')));
   const why = [];
@@ -587,11 +571,10 @@ function behOne(num, n, pool, ins, used) {
     if (!p) p = pickMin(P.filter((c) => c.pol > 0 && c.kind === kind), used, skip) || pickMin(all.filter((c) => c.pol > 0), used, skip);
     if (!p) return;
     skip.add(p.cand.id); if (p.reuse) reused++;
-    parts.push({ id: p.cand.id, kind: p.cand.kind, pol: p.cand.pol, text: vary(p.cand.text, p.reuse, p.cand.pol < 0) });
+    parts.push({ id: p.cand.id, kind: p.cand.kind, pol: p.cand.pol, text: vary(p.cand.text) });
   });
   // 순서: 교과 → 행동 → 부정(맨 끝, "다만")
   parts.sort((a, b) => (a.pol < 0) - (b.pol < 0) || (a.kind === 'subj' ? 0 : 1) - (b.kind === 'subj' ? 0 : 1));
-  parts.forEach((p) => { if (p.pol < 0 && !/^(다만|하지만|그러나)/.test(p.text)) p.text = '다만, ' + p.text; });
   const why = [];
   if (parts.length < n || !parts.some((p) => p.kind === 'subj') || !parts.some((p) => p.kind === 'act')) {
     const posS = all.filter((c) => c.pol > 0 && c.kind === 'subj').length, posA = all.filter((c) => c.pol > 0 && c.kind === 'act').length;
@@ -626,7 +609,7 @@ async function genBehView(redraw) {
 function genTable(o) {
   const key = o.key, R = roster(), nKind = o.kind;
   let g = CM.kv[key];
-  const usedFrom = (except) => { const u = new Map(); if (g) Object.entries(g.rows).forEach(([num, r]) => { if (Number(num) === except) return; r.parts.forEach((p) => u.set(p.id, (u.get(p.id) || 0) + 1)); }); return u; };
+  const usedFrom = (except) => { const u = new Map(); if (g) Object.entries(g.rows).forEach(([num, r]) => { if (Number(num) === except) return; r.parts.forEach((p) => { u.set(p.id, (u.get(p.id) || 0) + 1); if (p.item) u.set('item:' + p.item, (u.get('item:' + p.item) || 0) + 1); }); }); return u; };
   const runAll = (n) => {
     const used = new Map(), rows = {}; let reused = 0, short = 0;
     shuffle(R).forEach((st) => { const r = o.one(st.num, n, used); rows[st.num] = { parts: r.parts, why: r.why || [] }; reused += r.reused; if (r.short) short++; });
