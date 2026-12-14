@@ -771,6 +771,31 @@ function bwView(c, redraw) {
   render();
   return root;
 }
+/* 출전 순서 끌어서 바꾸기: 줄 끝의 ☰ 버튼을 잡고 끌 때만 움직임 (카드 다른 곳을 눌러서는 움직이지 않음). 마우스·터치 모두 됨 */
+function bwDragOrder(e, ol, li, onDrop) {
+  if (e.button != null && e.button !== 0) return;
+  e.preventDefault();
+  const grip = e.currentTarget, items = [...ol.children], from = items.indexOf(li);
+  if (from < 0) return;
+  const rects = items.map((x) => x.getBoundingClientRect()), startY = e.clientY, step = rects[from].height + 4;   // 4 = 줄 사이 간격
+  let to = from;
+  try { grip.setPointerCapture(e.pointerId); } catch (x) { /* 무시 */ }
+  li.classList.add('dragging'); items.forEach((x) => { if (x !== li) x.style.transition = 'transform .12s'; });
+  const move = (ev) => {
+    const dy = ev.clientY - startY; li.style.transform = `translateY(${dy}px)`;
+    const cy = rects[from].top + rects[from].height / 2 + dy;
+    to = items.reduce((n, x, k) => (k !== from && rects[k].top + rects[k].height / 2 < cy ? n + 1 : n), 0);
+    items.forEach((x, k) => { if (k === from) return; let sh = 0; if (from < to && k > from && k <= to) sh = -step; else if (from > to && k >= to && k < from) sh = step; x.style.transform = sh ? `translateY(${sh}px)` : ''; });
+  };
+  const end = (ev, cancel) => {
+    grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', cx);
+    try { grip.releasePointerCapture(e.pointerId); } catch (x) { /* 무시 */ }
+    items.forEach((x) => { x.style.transform = ''; x.style.transition = ''; }); li.classList.remove('dragging');
+    if (!cancel && to !== from) onDrop(from, to);
+  };
+  const up = (ev) => end(ev, false), cx = (ev) => end(ev, true);
+  grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', cx);
+}
 /* 기록 모드: 남녀 따로 대회에서 남자부와 여자부를 탭 없이 좌우로 동시에 보면서 기록 */
 function bwRecBuild(c, rerender) {
   const upd = () => { save(c); rerender(); };
@@ -816,13 +841,17 @@ function bwBuild(c, redraw, rerender) {
   // 출전 순서·팀장
   const canEdit = latest && !started;
   const move = (t, i, dir) => { const o = X.teams[t].order, k = o.indexOf(i), j = k + dir; if (j < 0 || j >= o.length) return; [o[k], o[j]] = [o[j], o[k]]; upd(); };
-  const orderCard = h('section', { class: 'card' }, h('div', { class: 'cz-ch' }, h('b', null, '출전 순서 · 팀장'), h('span', { class: 'muted' }, canEdit ? '팀장이 순서를 정해요. 👑를 눌러 팀장을 정하고 ▲▼로 순서를 바꿔요.' : '경기가 시작되면 순서를 바꿀 수 없어요. 새 경기에서 바꿔요.')),
+  const orderCard = h('section', { class: 'card' }, h('div', { class: 'cz-ch' }, h('b', null, '출전 순서 · 팀장'), h('span', { class: 'muted' }, canEdit ? '팀장이 순서를 정해요. 👑로 팀장을 정하고, 줄 끝의 ☰을 끌거나 ▲▼로 순서를 바꿔요.' : '경기가 시작되면 순서를 바꿀 수 없어요. 새 경기에서 바꿔요.')),
     h('div', { class: 'bw-orders' }, X.teams.map((T, t) => h('div', { class: 'bw-ord t' + t },
       h('div', { class: 'bw-ordh' }, h('b', null, T.name), canEdit ? h('button', { class: 'sm', onclick: () => { T.order = shuffle(T.order); upd(); } }, '🔀 순서 섞기') : null),
-      h('ol', null, T.order.map((i, k) => { const on = S.lineup[t].includes(i); return h('li', { class: on && started ? 'on' : '' }, h('span', { class: 'bw-no' }, k + 1), h('b', null, nm(i)),
-        canEdit ? h('span', { class: 'bw-ctl' }, h('button', { type: 'button', class: 'bw-cap' + (T.cap === i ? ' on' : ''), title: '팀장', onclick: () => { T.cap = T.cap === i ? null : i; upd(); } }, '👑'),
-          h('button', { type: 'button', title: '위로', disabled: k === 0, onclick: () => move(t, i, -1) }, '▲'), h('button', { type: 'button', title: '아래로', disabled: k === T.order.length - 1, onclick: () => move(t, i, 1) }, '▼'))
-          : (T.cap === i ? h('span', { class: 'bw-ctl' }, '👑 팀장') : null)); }))))));
+      (() => {
+        const ol = h('ol', null, T.order.map((i, k) => { const on = S.lineup[t].includes(i); const li = h('li', { class: on && started ? 'on' : '' }, h('span', { class: 'bw-no' }, k + 1), h('b', null, nm(i)),
+          canEdit ? h('span', { class: 'bw-ctl' }, h('button', { type: 'button', class: 'bw-cap' + (T.cap === i ? ' on' : ''), title: '팀장', onclick: () => { T.cap = T.cap === i ? null : i; upd(); } }, '👑'),
+            h('button', { type: 'button', title: '위로', disabled: k === 0, onclick: () => move(t, i, -1) }, '▲'), h('button', { type: 'button', title: '아래로', disabled: k === T.order.length - 1, onclick: () => move(t, i, 1) }, '▼'),
+            h('button', { type: 'button', class: 'bw-grip', title: '끌어서 순서 바꾸기', 'aria-label': `${nm(i)} 순서 끌어서 바꾸기`, onpointerdown: (e) => bwDragOrder(e, ol, li, (from, to) => { const o = T.order, [m] = o.splice(from, 1); o.splice(to, 0, m); upd(); }) }, '☰'))
+            : (T.cap === i ? h('span', { class: 'bw-ctl' }, '👑 팀장') : null)); return li; }));
+        return ol;
+      })()))));
 
   // 선수별 기록
   const gs = B.statAll ? X.games : [g], agg = new Map();

@@ -1453,3 +1453,9 @@ body.cz-dragging, body.cz-dragging * { cursor: grabbing !important; user-select:
 .bw-rec .bw-plus { padding: 14px 6px; font-size: 20px; }
 .bw-rec .bw-grid { gap: 8px; }
 .cz-view:fullscreen { background: var(--bg); padding: 12px; overflow: auto; }
+
+/* 출전 순서 끌기: 줄 끝의 ☰ 버튼으로만 */
+.bw-grip { cursor: grab; touch-action: none; user-select: none; font-size: 16px; line-height: 1; }
+.bw-grip:active { cursor: grabbing; }
+.bw-ord li { position: relative; }
+.bw-ord li.dragging { z-index: 6; box-shadow: 0 6px 16px rgba(0,0,0,.2); background: #fff; opacity: .95; }
