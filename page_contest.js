@@ -600,6 +600,7 @@ function teamBoard(T, rd, lockCount) {
    ===================================================== */
 const FMT = { league: '리그', tournament: '토너먼트', bw: '청백전' };
 const DVN2 = { m: '남자부', f: '여자부' };
+const BWUI = { rec: {} };   // 화면 모양(기록 모드)은 저장하지 않고 이 창에서만 기억
 const bwSets = (c) => (c.bw.split ? c.bw.sets : [c.bw]);   // 남녀 따로면 남자부·여자부 두 묶음(각각 청팀·백팀), 아니면 하나
 const bwCur = (c) => (c.bw.split ? c.bw.sets[Math.min(c.bw.sel || 0, c.bw.sets.length - 1)] : c.bw);
 const bwLineup = (ord, size, k) => { const n = ord.length; if (!n) return []; if (n <= size) return ord.slice(); return Array.from({ length: size }, (_, j) => ord[(k + j) % n]); };   // 선수가 코트 인원 이하면 교체 없음
@@ -716,19 +717,11 @@ function bwTeamEdit(c, onDone) {
   rd();
 }
 /* 청백전 화면 */
-/* 점수를 올릴 때마다 화면 전체를 다시 그리면 스크롤이 튀어서 누르는 자리가 어긋나요 → 이 화면 안쪽만 다시 그림 */
-function bwView(c, redraw) {
-  const root = h('div', { class: 'cz-view' });
-  const render = () => root.replaceChildren(...bwBuild(c, redraw, render));
-  render();
-  return root;
-}
-function bwBuild(c, redraw, rerender) {
-  const B = c.bw, X = bwCur(c), nm = (i) => (c.entrants[i] ? c.entrants[i].name : '?');
+/* 한 부(청팀·백팀)의 점수판: 경기 탭, 점수·코트·대기, 교체 안내, 득점 흐름 */
+function bwBoard(c, X, upd, o) {
+  const B = c.bw, nm = (i) => (c.entrants[i] ? c.entrants[i].name : '?');
   if (X.cur == null || X.cur < 0 || X.cur >= X.games.length) X.cur = X.games.length - 1;
   const g = X.games[X.cur], S = bwCalc(c, g, X), latest = X.cur === X.games.length - 1, started = g.log.length > 0;
-  const anyPts = bwSets(c).some((Y) => Y.games.some((x) => x.log.length));
-  const upd = () => { save(c); rerender(); };
   const addPoint = (t) => {
     if (!latest || S.ended) return;
     if (!g.log.length) { g.ord = X.teams.map((x) => x.order.slice()); g.every = B.every; g.size = B.size; g.target = B.target; }   // 시작하면 순서·규칙을 고정
@@ -737,28 +730,7 @@ function bwBuild(c, redraw, rerender) {
   };
   const undo = () => { if (!latest || !g.log.length) return; g.log.pop(); if (!g.log.length) { delete g.ord; delete g.every; delete g.size; delete g.target; } upd(); };
   const capMark = (t, i) => (X.teams[t].cap === i ? ' 👑' : '');
-  const winsOf = (Y) => { const w = [0, 0]; Y.games.forEach((x) => { const s = bwCalc(c, x, Y); if (s.win != null) w[s.win]++; }); return w; };
-  const summary = bwSets(c).map((Y) => { const w = winsOf(Y); return `${B.split ? DVN2[Y.dv] + ' ' : ''}${Y.games.length}경기 · ${Y.teams[0].name} ${w[0]}승 ${Y.teams[1].name} ${w[1]}승`; }).join('  |  ');
-  const p = bwProgress(c);
-  const head = h('section', { class: 'card cz-det' },
-    h('div', { class: 'cz-dtop' },
-      h('div', { class: 'cz-dnm' }, h('h3', null, c.name), h('span', { class: 'muted' }, summary)),
-      h('div', { class: 'cz-meta' },
-        h('span', { class: 'cz-badge' }, '청백전'), B.split ? h('span', { class: 'cz-badge' }, '남녀 따로') : null, h('span', { class: 'cz-badge' }, B.size === 1 ? '단식' : B.size === 2 ? '복식' : `${B.size}명씩`),
-        h('span', { class: 'cz-badge' }, `${B.every}점마다 교체`), h('span', { class: 'cz-badge' }, `${B.target}점 선취`),
-        h('button', { class: 'sm', onclick: () => bwSettings(c, upd) }, '⚙ 설정'),
-        h('button', { class: 'sm', disabled: anyPts, title: anyPts ? '득점 기록이 있으면 팀을 바꿀 수 없어요 (기록을 지우거나 새 대회로 만드세요)' : '', onclick: () => bwTeamEdit(c, upd) }, '✏️ 팀 수정'),
-        h('button', { class: 'sm has-ic ic-only', 'data-noic': '1', title: '대회 삭제', onclick: async () => {
-          if (!await uiTypeConfirm('대회 삭제', `'${c.name}' 대회를 완전히 삭제해요.\n팀·경기 기록이 모두 지워지고 되돌릴 수 없어요.`, '삭제')) return;
-          C.deleted.add(c.id); C.index.list = C.index.list.filter((q) => q.id !== c.id); delete C.cache[c.id]; C.cur = null;
-          try { await APP.kvDel(keyOf(c.id)); await putIndex(); toast('대회를 삭제했어요'); } catch (e) { toast(errMsg(e), true); }
-          redraw();
-        } }, APP.icon('trash'), '대회 삭제'),
-        h('button', { class: 'sm', title: '보관함에 넣기', onclick: async () => { if (!await uiConfirm(`'${c.name}' 대회를 보관함으로 보낼까요? 기록은 그대로 남고, 보관함에서 다시 꺼내거나 삭제할 수 있어요.`)) return; c.archived = true; C.cur = null; saveNow(c).then(redraw); } }, '보관함에 넣기'))),
-    h('div', { class: 'cz-prog' }, bar(p.pct, icOf(c)), h('b', { class: 'cz-pct' }, p.pct + '%')));
-
-  // 경기 탭
-  const setTabs = B.split ? h('div', { class: 'bw-sets' }, B.sets.map((Y, i) => { const w = winsOf(Y); return h('button', { type: 'button', class: 'bw-set ' + Y.dv + (i === Math.min(B.sel || 0, B.sets.length - 1) ? ' on' : ''), onclick: () => { B.sel = i; upd(); } }, DVN2[Y.dv] || `${i + 1}부`, h('small', null, ` ${w[0]}:${w[1]}`)); })) : null;
+  const winsOf = (Y) => { const w = [0, 0]; Y.games.forEach((x) => { const s2 = bwCalc(c, x, Y); if (s2.win != null) w[s2.win]++; }); return w; };
   const tabs = h('div', { class: 'bw-tabs' }, X.games.map((x, i) => { const s = bwCalc(c, x, X); return h('button', { type: 'button', class: 'bw-tab' + (i === X.cur ? ' on' : ''), onclick: () => { X.cur = i; upd(); } }, `경기 ${i + 1}`, s.win != null ? h('small', null, ` ${s.sc[0]}:${s.sc[1]}`) : null); }),
     h('button', { type: 'button', class: 'bw-tab add', onclick: async () => {
       const lastG = X.games[X.games.length - 1], ls = bwCalc(c, lastG, X);
@@ -785,10 +757,61 @@ function bwBuild(c, redraw, rerender) {
     h('div', { class: 'bw-next' }, S.ended ? '경기 끝' : `다음 교체까지 ${S.nextAt - S.total}점`),
     h('div', { class: 'bw-target muted' }, `${S.target}점 선취`),
     latest ? h('button', { class: 'sm', disabled: !started, onclick: undo }, '↩ 되돌리기') : null);
-  const board = h('section', { class: 'card bw-board' }, setTabs, tabs, h('div', { class: 'bw-grid' }, side(0), mid, side(1)),
+  const board = h('section', { class: 'card bw-board' + (o.title ? ' rec' : '') }, o.title ? h('div', { class: 'bw-rechead ' + X.dv }, h('b', null, o.title), h('span', null, `${X.teams[0].name} ${winsOf(X)[0]}승 · ${X.teams[1].name} ${winsOf(X)[1]}승`)) : null, o.top || null, tabs, h('div', { class: 'bw-grid' }, side(0), mid, side(1)),
     h('div', { class: 'bw-bannerbox' }, banner || h('div', { class: 'bw-banner idle' }, S.ended ? '경기가 끝났어요' : `합계 ${S.total}점 · 다음 교체(합계 ${S.nextAt}점)까지 ${S.nextAt - S.total}점`)),
     // 득점 흐름: ●(청) ○(백), 교체 지점은 | 로 구분
     started ? h('div', { class: 'bw-flow' }, (() => { const el = []; let tot = 0; g.log.forEach((t) => { tot++; el.push(h('i', { class: 'bw-dot t' + t })); if (tot % S.every === 0 && !(S.ended && tot === g.log.length)) el.push(h('em', { class: 'bw-sep', title: '교체' }, '🔄')); }); return el; })()) : null);
+  return board;
+}
+
+/* 점수를 올릴 때마다 화면 전체를 다시 그리면 스크롤이 튀어서 누르는 자리가 어긋나요 → 이 화면 안쪽만 다시 그림 */
+function bwView(c, redraw) {
+  const root = h('div', { class: 'cz-view' });
+  const render = () => root.replaceChildren(...bwBuild(c, redraw, render));
+  render();
+  return root;
+}
+/* 기록 모드: 남녀 따로 대회에서 남자부와 여자부를 탭 없이 좌우로 동시에 보면서 기록 */
+function bwRecBuild(c, rerender) {
+  const upd = () => { save(c); rerender(); };
+  const fsBtn = h('button', { class: 'sm', onclick: (e) => { const el = e.target.closest('.cz-view'); if (document.fullscreenElement) document.exitFullscreen(); else if (el && el.requestFullscreen) el.requestFullscreen().catch(() => toast('이 브라우저에서는 전체화면을 쓸 수 없어요', true)); } }, '⛶ 전체화면');
+  const bar = h('section', { class: 'card bw-recbar' }, h('div', { class: 'bw-recbar-in' },
+    h('div', null, h('b', null, c.name), h('span', { class: 'muted' }, '  기록 모드 · 남자부와 여자부를 동시에 기록해요')),
+    h('div', { class: 'row', style: 'gap:6px' }, fsBtn, h('button', { class: 'sm primary', onclick: () => { if (document.fullscreenElement) document.exitFullscreen(); BWUI.rec[c.id] = false; rerender(); } }, '기록 모드 끝내기'))));
+  return [bar, h('div', { class: 'bw-rec' }, c.bw.sets.map((Y) => bwBoard(c, Y, upd, { title: DVN2[Y.dv] })))];
+}
+function bwBuild(c, redraw, rerender) {
+  if (c.bw.split && BWUI.rec[c.id]) return bwRecBuild(c, rerender);
+  const B = c.bw, X = bwCur(c), nm = (i) => (c.entrants[i] ? c.entrants[i].name : '?');
+  if (X.cur == null || X.cur < 0 || X.cur >= X.games.length) X.cur = X.games.length - 1;
+  const g = X.games[X.cur], S = bwCalc(c, g, X), latest = X.cur === X.games.length - 1, started = g.log.length > 0;
+  const anyPts = bwSets(c).some((Y) => Y.games.some((x) => x.log.length));
+  const upd = () => { save(c); rerender(); };
+  const capMark = (t, i) => (X.teams[t].cap === i ? ' 👑' : '');
+  const winsOf = (Y) => { const w = [0, 0]; Y.games.forEach((x) => { const s = bwCalc(c, x, Y); if (s.win != null) w[s.win]++; }); return w; };
+  const summary = bwSets(c).map((Y) => { const w = winsOf(Y); return `${B.split ? DVN2[Y.dv] + ' ' : ''}${Y.games.length}경기 · ${Y.teams[0].name} ${w[0]}승 ${Y.teams[1].name} ${w[1]}승`; }).join('  |  ');
+  const p = bwProgress(c);
+  const head = h('section', { class: 'card cz-det' },
+    h('div', { class: 'cz-dtop' },
+      h('div', { class: 'cz-dnm' }, h('h3', null, c.name), h('span', { class: 'muted' }, summary)),
+      h('div', { class: 'cz-meta' },
+        h('span', { class: 'cz-badge' }, '청백전'), B.split ? h('span', { class: 'cz-badge' }, '남녀 따로') : null, h('span', { class: 'cz-badge' }, B.size === 1 ? '단식' : B.size === 2 ? '복식' : `${B.size}명씩`),
+        h('span', { class: 'cz-badge' }, `${B.every}점마다 교체`), h('span', { class: 'cz-badge' }, `${B.target}점 선취`),
+        B.split ? h('button', { class: 'sm', title: '남자부·여자부를 탭 없이 좌우로 동시에 보며 기록해요 (넓은 화면용)', onclick: () => { BWUI.rec[c.id] = true; rerender(); } }, '🖥 기록 모드') : null,
+        h('button', { class: 'sm', onclick: () => bwSettings(c, upd) }, '⚙ 설정'),
+        h('button', { class: 'sm', disabled: anyPts, title: anyPts ? '득점 기록이 있으면 팀을 바꿀 수 없어요 (기록을 지우거나 새 대회로 만드세요)' : '', onclick: () => bwTeamEdit(c, upd) }, '✏️ 팀 수정'),
+        h('button', { class: 'sm has-ic ic-only', 'data-noic': '1', title: '대회 삭제', onclick: async () => {
+          if (!await uiTypeConfirm('대회 삭제', `'${c.name}' 대회를 완전히 삭제해요.\n팀·경기 기록이 모두 지워지고 되돌릴 수 없어요.`, '삭제')) return;
+          C.deleted.add(c.id); C.index.list = C.index.list.filter((q) => q.id !== c.id); delete C.cache[c.id]; C.cur = null;
+          try { await APP.kvDel(keyOf(c.id)); await putIndex(); toast('대회를 삭제했어요'); } catch (e) { toast(errMsg(e), true); }
+          redraw();
+        } }, APP.icon('trash'), '대회 삭제'),
+        h('button', { class: 'sm', title: '보관함에 넣기', onclick: async () => { if (!await uiConfirm(`'${c.name}' 대회를 보관함으로 보낼까요? 기록은 그대로 남고, 보관함에서 다시 꺼내거나 삭제할 수 있어요.`)) return; c.archived = true; C.cur = null; saveNow(c).then(redraw); } }, '보관함에 넣기'))),
+    h('div', { class: 'cz-prog' }, bar(p.pct, icOf(c)), h('b', { class: 'cz-pct' }, p.pct + '%')));
+
+  // 경기 탭
+  const setTabs = B.split ? h('div', { class: 'bw-sets' }, B.sets.map((Y, i) => { const w = winsOf(Y); return h('button', { type: 'button', class: 'bw-set ' + Y.dv + (i === Math.min(B.sel || 0, B.sets.length - 1) ? ' on' : ''), onclick: () => { B.sel = i; upd(); } }, DVN2[Y.dv] || `${i + 1}부`, h('small', null, ` ${w[0]}:${w[1]}`)); })) : null;
+  const board = bwBoard(c, X, upd, { top: setTabs });
 
   // 출전 순서·팀장
   const canEdit = latest && !started;

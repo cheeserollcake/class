@@ -1432,3 +1432,24 @@ body.cz-dragging, body.cz-dragging * { cursor: grabbing !important; user-select:
 .bw-queue { min-height: 42px; }
 .bw-flow { min-height: 24px; }
 @media (max-width: 760px) { .bw-bannerbox { min-height: 176px; } }
+
+/* 청백전 기록 모드: 남자부 | 여자부를 좌우로 동시에 (넓은 화면), 좁은 화면에서는 위아래로 */
+.bw-recbar-in { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.bw-rec { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (min-width: 1000px) { .bw-rec { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.bw-rec .bw-board { padding: 12px; }
+.bw-rechead { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-radius: 10px; padding: 8px 14px; margin-bottom: 10px; font-size: 18px; }
+.bw-rechead span { font-size: 13px; font-weight: 600; }
+.bw-rechead.m { background: #dbeafe; color: #1e3a8a; }
+.bw-rechead.f { background: #fce7f3; color: #9d174d; }
+.bw-rec .bw-score { font-size: 60px; }
+.bw-rec .bw-pl { min-width: 90px; padding: 5px 8px; }
+.bw-rec .bw-pl b { font-size: 17px; max-width: 110px; }
+.bw-rec .bw-mid { min-width: 84px; }
+.bw-rec .bw-tot b { font-size: 28px; }
+.bw-rec .bw-next { font-size: 12px; }
+.bw-rec .bw-bannerbox { min-height: 150px; }
+.bw-rec .bw-banner { font-size: 14px; }
+.bw-rec .bw-plus { padding: 14px 6px; font-size: 20px; }
+.bw-rec .bw-grid { gap: 8px; }
+.cz-view:fullscreen { background: var(--bg); padding: 12px; overflow: auto; }
