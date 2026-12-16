@@ -961,7 +961,7 @@ function wizard(onCreate) {
 /* ---------- 설정 고치기 ---------- */
 function editDialog(c, onSave) {
   const played = Object.keys(c.res).length > 0, isL = c.format === 'league', hasDraw = Object.values(c.res).some((r) => r && r.w === 'd');
-  const d = { unit: c.unit, split: !!c.split, mCourts: c.mCourts || null, name: c.name, icon: c.icon || '', legs: c.legs, pts: { ...c.pts }, draw: !!c.draw, tie: c.tie, third: !!c.third, scoring: c.scoring, useTarget: !!c.target, target: c.target || 11, sets: c.sets || 3, courts: c.courts };
+  const d = { unit: c.unit, split: !!c.split, mCourts: c.mCourts || null, name: c.name, icon: c.icon || '', legs: c.legs, pts: { ...c.pts }, draw: !!c.draw, tie: c.tie, third: !!c.third, scoring: c.scoring, useTarget: !!c.target, target: c.target || 11, sets: c.sets || 3, courts: c.courts, names: c.entrants.map((e) => e.name) };
   const body = h('div'); const foot = h('div', { class: 'cz-foot-in' });
   const dl = dialog('대회 설정', body, foot);
   const icf = iconField(d);
@@ -969,9 +969,13 @@ function editDialog(c, onSave) {
     body.replaceChildren(h('p', { class: 'muted', style: 'margin:0 0 10px' }, played ? '경기 기록이 있어서 일부 항목은 바꿀 수 없어요. 승점 같은 규칙은 바꾸면 지금까지의 기록에도 바로 적용돼요.' : '아직 기록이 없어서 모든 규칙을 바꿀 수 있어요.'),
       h('div', { class: 'field' }, h('label', null, '대회 이름'), h('input', { value: d.name, maxlength: 30, oninput: (e) => { d.name = e.target.value; icf.refresh(); } })),
       icf,
+      c.unit === 'class' ? h('div', { class: 'field' }, h('label', null, '반 이름'),
+        h('div', { class: 'cz-names' }, d.names.map((n, i) => h('input', { value: n, maxlength: 12, 'aria-label': `${i + 1}번째 반 이름`, oninput: (e) => { d.names[i] = e.target.value; } }))),
+        h('p', { class: 'muted', style: 'font-size:12px;margin:4px 0 0' }, '경기 기록은 그대로 유지되고 이름만 바뀌어요.')) : null,
       ...rulesBody(d, rd, isL, { edit: true, legs: played, scoring: played, noDraw: hasDraw, split: played }));
     foot.replaceChildren(h('div'), h('div', { class: 'row', style: 'gap:6px' }, h('button', { onclick: dl.close }, '취소'), h('button', { class: 'primary', onclick: () => {
       if (!d.name.trim()) return toast('대회 이름을 넣어 주세요', true);
+      if (c.unit === 'class') c.entrants.forEach((e, i) => { const nn = String(d.names[i] || '').trim(); if (nn) e.name = nn; });
       c.name = d.name.trim(); c.icon = d.icon || sportIcon(c.name); c.pts = d.pts; c.courts = d.courts; c.tie = (played ? c.scoring : d.scoring) === 'wdl' ? 'h2h' : d.tie;
       if (isL) c.draw = d.draw; else c.third = d.third;
       c.target = (played ? c.scoring : d.scoring) === 'score' && d.useTarget ? d.target : null;
@@ -1038,6 +1042,28 @@ function reorderMatch(c, fromKey, toKey, after) {
   const old = (k) => Number(k.slice(1)), res = {}, live = {};
   c.matches = order.map((k, n) => { const o = old(k); if (c.res[k]) res['m' + n] = c.res[k]; if (c.live[k]) live['m' + n] = true; return c.matches[o]; });
   c.res = res; c.live = live; c.manualOrder = true;
+}
+/* 리그에 경기 하나를 직접 추가 (지금 보이는 순서는 그대로 두고 맨 뒤에 붙임) */
+function addMatch(c, a, b) {
+  const order = arranged(c).map((x) => x.key), res = {}, live = {};
+  const ms = order.map((k, n) => { const o = Number(k.slice(1)); if (c.res[k]) res['m' + n] = c.res[k]; if (c.live[k]) live['m' + n] = true; return c.matches[o]; });
+  ms.push({ a, b, r: ms.reduce((mx, m) => Math.max(mx, m.r || 0), 0) + 1 });
+  c.matches = ms; c.res = res; c.live = live; c.manualOrder = true;
+}
+function addMatchDialog(c, nm, onSave) {
+  const d = { a: 0, b: 1 };
+  const divTag = (i) => (c.split ? ` (${DIVN[divOf(c, i)] || ''})` : '');
+  const bOpts = () => c.entrants.map((_, i) => i).filter((i) => i !== d.a && (!c.split || divOf(c, i) === divOf(c, d.a)));
+  const body = h('div'), foot = h('div', { class: 'cz-foot-in' }), dl = dialog('경기 추가', body, foot);
+  const rd = () => {
+    if (!bOpts().includes(d.b)) d.b = bOpts()[0];
+    body.replaceChildren(
+      h('p', { class: 'muted', style: 'margin:0 0 10px' }, '일정 맨 뒤에 새 경기를 붙여요. 같은 두 참가자의 경기가 이미 있어도 한 번 더(재경기) 추가할 수 있어요.'),
+      h('div', { class: 'field' }, h('label', null, '첫째'), h('select', { onchange: (e) => { d.a = Number(e.target.value); rd(); } }, c.entrants.map((_, i) => h('option', { value: i, selected: i === d.a }, nm(i) + divTag(i))))),
+      h('div', { class: 'field' }, h('label', null, '둘째'), h('select', { onchange: (e) => { d.b = Number(e.target.value); } }, bOpts().map((i) => h('option', { value: i, selected: i === d.b }, nm(i) + divTag(i))))));
+    foot.replaceChildren(h('div'), h('div', { class: 'row', style: 'gap:6px' }, h('button', { onclick: dl.close }, '취소'), h('button', { class: 'primary', disabled: d.b == null, onclick: () => { addMatch(c, d.a, d.b); dl.close(); onSave(); toast('경기를 추가했어요'); } }, '추가')));
+  };
+  rd();
 }
 /* 리그 경기 하나를 일정에서 빼기 (기록 번호를 다시 맞춤) */
 function deleteMatch(c, key) {
@@ -1175,7 +1201,8 @@ function compView(c, redraw) {
     const rankCard = h('section', { class: 'card' }, ...(c.split ? [...rankTbl('m'), h('div', { style: 'height:16px' }), ...rankTbl('f')] : rankTbl('')),
       h('p', { class: 'muted', style: 'font-size:12px;margin:10px 0 0;line-height:1.6' }, `승점이 같으면 ${c.scoring === 'wdl' ? '승자승 → 승수' : c.tie === 'h2h' ? '승자승 → 득실차 → 다득점' : '득실차 → 다득점 → 승자승'} 순이에요.`, h('br'), '이름을 누르면 오늘 불참이나 빅매치를 정할 수 있어요.'));
     const sched = h('section', { class: 'card' }, h('div', { class: 'cz-ch' }, h('b', null, '경기 일정'),
-      h('div', { class: 'cz-btns' }, seg(C.pend ? 'p' : 'a', [['a', '모든 경기'], ['p', '예정 경기']], (v) => { C.pend = v === 'p'; saveView(); redraw(); }),
+      h('div', { class: 'cz-btns' }, h('button', { class: 'sm', title: '선택한 두 참가자의 경기를 일정 맨 뒤에 추가해요', onclick: () => addMatchDialog(c, nm, upd) }, '＋ 경기 추가'),
+        seg(C.pend ? 'p' : 'a', [['a', '모든 경기'], ['p', '예정 경기']], (v) => { C.pend = v === 'p'; saveView(); redraw(); }),
         c.courts > 1 ? seg(C.cv ? 'c' : 'a', [['a', '한 줄 보기'], ['c', '경기장 보기']], (v) => { C.cv = v === 'c'; saveView(); redraw(); }) : null)),
       !shown.length ? h('div', { class: 'muted', style: 'padding:16px;text-align:center' }, '남은 경기가 없어요.')
         : C.cv && c.courts > 1 ? h('div', { class: 'cz-courts', style: `--cn:${c.courts}` }, Array.from({ length: c.courts }, (_, i) => h('div', { class: 'cz-court' }, h('b', { class: 'cz-court-h' }, `${i + 1}경기장`), shown.filter((x) => x.court === i + 1).map((x) => mrow(x, true)))))

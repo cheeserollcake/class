@@ -1459,3 +1459,6 @@ body.cz-dragging, body.cz-dragging * { cursor: grabbing !important; user-select:
 .bw-grip:active { cursor: grabbing; }
 .bw-ord li { position: relative; }
 .bw-ord li.dragging { z-index: 6; box-shadow: 0 6px 16px rgba(0,0,0,.2); background: #fff; opacity: .95; }
+
+.cz-names { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px; }
+.cz-names input { width: 100%; }
