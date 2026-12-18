@@ -102,9 +102,12 @@ async function removeBoard() {
 /* ---------- 날짜 ---------- */
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const mdw = (s) => { const d = new Date(s + 'T00:00:00'); return `${d.getMonth() + 1}월 ${d.getDate()}일 (${'일월화수목금토'[d.getDay()]})`; };
+/* 다가오는 일정: '학급일정 관리'에 적은 일정을 불러옴 (모든 보드가 같은 일정) */
 function upcoming() {
-  const t = new Date(), today = ymd(t), end = ymd(new Date(t.getFullYear(), t.getMonth(), t.getDate() + 7));
-  return (B.data.events || []).filter((e) => e.date >= today && (e.date <= end || e.notice)).sort((a, b) => a.date.localeCompare(b.date) || (a.periods[0] || 0) - (b.periods[0] || 0));
+  if (!APP.sched) return [];
+  if (!APP.sched.loaded()) { APP.sched.load().then(() => render()).catch(() => {}); return []; }
+  const c = B.data.cfg || {}, days = [0, 2, 6, 13].includes(c.evDays) ? c.evDays : 6;
+  return APP.sched.upcoming(days).filter((e) => c.evPeriods !== false || !e.periods.length || e.day || e.notice);
 }
 
 /* ---------- 글상자 HTML 정리 (허용: b, strong, span[style], br, div) ---------- */
@@ -377,11 +380,11 @@ function pin() {
 function widgetBody(it, ctx) {
   if (it.id === 'w-events') {
     const list = upcoming();
-    const go = (e) => { e.stopPropagation(); settings('events'); };
-    return h('div', { class: 'bw-events', title: '눌러서 일정 고치기', onclick: go }, h('div', { class: 'bw-title' }, '다가오는 일정', h('span', { class: 'bw-edit' }, '✎ 일정')),
-      list.length ? list.map((e) => h('div', { class: 'bw-ev' + (e.notice ? ' notice' : '') },
+    const go = (e) => { e.stopPropagation(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); APP.go('sched'); };
+    return h('div', { class: 'bw-events', title: '눌러서 학급일정 관리로 가기', onclick: go }, h('div', { class: 'bw-title' }, '다가오는 일정', h('span', { class: 'bw-edit' }, '✎ 일정')),
+      !APP.sched || !APP.sched.loaded() ? h('div', { class: 'muted' }, '일정을 불러오는 중…') : list.length ? list.map((e) => h('div', { class: 'bw-ev' + (e.notice ? ' notice' : '') },
         h('div', { class: 'bw-ev-date' }, (e.notice ? '📌 ' : '') + mdw(e.date) + (e.periods.length ? ` · ${e.periods.join(',')}교시` : '')),
-        h('div', { class: 'bw-ev-text' }, e.text))) : h('div', { class: 'muted' }, '1주일 안에 일정이 없어요.'));
+        h('div', { class: 'bw-ev-text' }, e.text))) : h('div', { class: 'muted' }, '다가오는 일정이 없어요.'));
   }
   const b = APP.S.boards.find((x) => 'w-sub-' + x.id === it.id);
   if (!b) return h('div', { class: 'muted' }, '제출확인판이 없어요.');
@@ -855,52 +858,32 @@ async function addImage(file) {
 
 /* ---------- 설정 ---------- */
 function settings(startTab) {
-  const d = B.data, c = JSON.parse(JSON.stringify(d.cfg)), evs = d.events.map((e) => ({ ...e }));
+  const d = B.data, c = JSON.parse(JSON.stringify(d.cfg));
   const curB = B.index.boards.find((b) => b.id === B.index.cur);
   const nameIn = h('input', { value: curB ? curB.name : '', style: 'flex:1;margin:0;width:auto', maxlength: 20 });
   const box = h('div');
-  let tab = startTab === 'events' ? 'events' : 'basic';
-  let editEv = null;   // 연필을 눌러 고치는 중인 일정
   const draw = () => {
     const boards = APP.S.boards;
-    const E = editEv;
-    const dateIn = h('input', { type: 'date', value: E ? E.date : ymd(new Date()) }), textIn = h('input', { placeholder: '일정 내용 (예: 현장체험학습)', style: 'flex:1;min-width:160px', value: E ? E.text : '' });
-    const per = new Set(E ? E.periods : []), notice = { v: E ? !!E.notice : false };
-    const tabs = h('div', { class: 'tabs', style: 'margin-bottom:6px' }, [['basic', '기본 설정'], ['events', `일정 (${evs.length})`]].map(([k, n]) => h('button', { class: 'tab sm' + (tab === k ? ' active' : ''), onclick: () => { tab = k; draw(); } }, n)));
-    if (tab === 'events') return box.replaceChildren(tabs,
-      h('div', { class: 'opt-title' }, E ? '일정 고치기' : '일정 추가'),
-      h('div', { class: 'bd-evform' },
-        h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, dateIn, textIn),
-        h('div', { class: 'row', style: 'gap:4px;flex-wrap:wrap;margin-top:6px' }, PERIODS.map((p) => h('label', { class: 'bd-per' }, h('input', { type: 'checkbox', checked: per.has(p), onchange: (e) => { e.target.checked ? per.add(p) : per.delete(p); } }), `${p}교시`)),
-          h('label', { class: 'bd-per notice' }, h('input', { type: 'checkbox', checked: notice.v, onchange: (e) => { notice.v = e.target.checked; } }), '📌 공지'),
-          h('button', { class: 'sm primary', onclick: () => {
-            if (!dateIn.value) return toast('날짜를 고르세요', true); if (!textIn.value.trim()) return toast('일정 내용을 적어 주세요', true);
-            const v = { date: dateIn.value, periods: [...per].sort((a, b) => a - b), text: textIn.value.trim().slice(0, 100), notice: notice.v };
-            if (E) Object.assign(E, v); else evs.push({ id: uid(), ...v });
-            editEv = null; draw();
-          } }, E ? '고치기' : '추가'),
-          E ? h('button', { class: 'sm', onclick: () => { editEv = null; draw(); } }, '취소') : null)),
-      h('div', { class: 'opt-title' }, `추가된 일정 ${evs.length}개`),
-      h('div', { class: 'bd-evlist' }, evs.length ? evs.slice().sort((a, b) => a.date.localeCompare(b.date)).map((e) => h('div', { class: 'list-item' + (e.date < ymd(new Date()) ? ' past' : '') + (e === E ? ' editing' : '') },
-        h('span', null, (e.notice ? '📌 ' : '') + mdw(e.date) + (e.periods.length ? ` · ${e.periods.join(',')}교시` : '') + ' · ' + e.text),
-        h('div', { class: 'row', style: 'gap:2px;flex:none' },
-          h('button', { class: 'sm ghost has-ic ic-only', 'data-noic': '1', title: '이 일정 고치기', onclick: () => { editEv = e; draw(); } }, APP.icon('pencil'), '고치기'),
-          h('button', { class: 'sm ghost', title: '지우기', onclick: () => { if (editEv === e) editEv = null; evs.splice(evs.indexOf(e), 1); draw(); } }, '✕')))) : h('div', { class: 'muted' }, '등록한 일정이 없어요.')));
-    box.replaceChildren(tabs,
+    box.replaceChildren(
       h('div', { class: 'opt-title' }, '보드 이름'),
       h('div', { class: 'row', style: 'gap:6px;justify-content:flex-start' }, nameIn,
         B.index.boards.length > 1 ? h('button', { class: 'sm danger', onclick: () => { ov.remove(); removeBoard(); } }, '이 보드 삭제') : null),
       h('div', { class: 'opt-title' }, '불러올 내용'),
       h('label', { class: 'opt' }, h('input', { type: 'checkbox', checked: c.showSubmit, onchange: (e) => { c.showSubmit = e.target.checked; draw(); } }), h('span', null, '제출확인판')),
       c.showSubmit ? h('div', { class: 'bd-sublist' }, boards.length ? boards.map((b) => h('label', { class: 'opt sm' }, h('input', { type: 'checkbox', checked: c.submitIds.includes(b.id), onchange: (e) => { c.submitIds = e.target.checked ? [...c.submitIds, b.id] : c.submitIds.filter((x) => x !== b.id); } }), h('span', null, b.title || '제목 없는 제출판'))) : h('div', { class: 'muted' }, '제출판이 없어요.')) : '',
-      h('label', { class: 'opt' }, h('input', { type: 'checkbox', checked: c.showEvents, onchange: (e) => { c.showEvents = e.target.checked; } }), h('span', null, '다가오는 일정 (오늘부터 1주일, 공지는 날짜 전까지 항상)')));
+      h('label', { class: 'opt' }, h('input', { type: 'checkbox', checked: c.showEvents, onchange: (e) => { c.showEvents = e.target.checked; draw(); } }), h('span', null, '다가오는 일정 (📌공지는 날짜 전까지 항상)')),
+      c.showEvents ? h('div', { class: 'row', style: 'gap:8px;margin:4px 0 0 24px;justify-content:flex-start;flex-wrap:wrap' }, h('span', { class: 'muted' }, '기간'),
+        h('select', { onchange: (e) => { c.evDays = Number(e.target.value); } }, [[0, '오늘만'], [2, '3일'], [6, '1주일'], [13, '2주일']].map(([v, n]) => h('option', { value: v, selected: (c.evDays == null ? 6 : c.evDays) === v }, n))),
+        h('label', { class: 'opt sm', style: 'margin:0' }, h('input', { type: 'checkbox', checked: c.evPeriods !== false, onchange: (e) => { c.evPeriods = e.target.checked; } }), h('span', null, '교시별 일정도 보이기 (끄면 "일정" 줄의 일정만)'))) : '',
+      h('div', { class: 'muted', style: 'font-size:12px;margin:2px 0 0 24px;line-height:1.6' }, '일정은 왼쪽 메뉴 "학급일정 관리"에서 적어요. 모든 보드에 같은 일정이 나와요. ',
+        h('button', { class: 'sm ghost', 'data-noic': '1', onclick: () => { ov.remove(); APP.go('sched'); } }, '학급일정 관리로 가기')));
   };
   draw();
   const close = () => ov.remove();
   const ov = h('div', { class: 'overlay' }, h('div', { class: 'modal sub-cfg bd-cfg' }, h('h3', null, '학급보드판 설정'), box,
     h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:14px' }, h('button', { onclick: close }, '취소'),
       h('button', { class: 'primary', onclick: () => {
-        pushUndo(); d.cfg = c; d.events = evs; syncWidgets(); save();
+        pushUndo(); d.cfg = c; syncWidgets(); save();
         if (curB && nameIn.value.trim() && nameIn.value.trim() !== curB.name) { curB.name = nameIn.value.trim().slice(0, 20); saveIndex(); }
         close(); render();
       } }, '적용'))));
@@ -949,7 +932,8 @@ function mount(ctx) {
   });
   B.panel.tabIndex = -1;
   headEl.append(h('span', { class: 'muted' }, '불러오는 중…'));
-  load().then(render);
+  load().then(() => render());
+  if (APP.sched && !APP.sched.loaded()) APP.sched.load().then(() => render()).catch(() => {});   // 다가오는 일정 (학급일정 관리)
   return B.panel;
 }
 function relayout() { if (B.data) place(); }

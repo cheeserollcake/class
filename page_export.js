@@ -51,50 +51,78 @@ function unzip(buf) {
   };
 }
 const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-async function readXlsx(buf) {
-  // 엑셀·한셀·구글 시트·넘버스 등 여러 프로그램이 저장한 파일을 모두 읽도록 (태그 앞 접두어, strict 형식 등)
-  const z = unzip(buf), parse = (s) => new DOMParser().parseFromString(s, 'application/xml');
-  const tags = (node, name) => [...node.getElementsByTagNameNS('*', name)];
-  const attr = (el, local) => { for (const a of el.attributes) if (a.localName === local) return a.value; return null; };
-  let path = null;
-  const wbx = await z.get('xl/workbook.xml');
-  if (wbx) {
-    const sh = tags(parse(wbx), 'sheet')[0];
-    const rid = sh ? [...sh.attributes].find((a) => a.localName === 'id' && /relationships/i.test(a.namespaceURI || a.name))?.value || attr(sh, 'id') : null;
-    const relx = await z.get('xl/_rels/workbook.xml.rels');
-    if (rid && relx) {
-      const rel = tags(parse(relx), 'Relationship').find((r) => r.getAttribute('Id') === rid);
-      if (rel) { const t = rel.getAttribute('Target').replace(/\\/g, '/'); path = t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, ''); path = path.replace(/[^/]+\/\.\.\//g, ''); }
+const xparse = (s) => new DOMParser().parseFromString(s, 'application/xml');
+const xtags = (node, name) => [...node.getElementsByTagNameNS('*', name)];
+/* 통합 문서의 시트 목록 [{ name, path }] (순서대로) */
+async function sheetList(z) {
+  const out = [], wbx = await z.get('xl/workbook.xml'), relx = await z.get('xl/_rels/workbook.xml.rels');
+  if (wbx && relx) {
+    const rels = xtags(xparse(relx), 'Relationship');
+    for (const sh of xtags(xparse(wbx), 'sheet')) {
+      const rid = [...sh.attributes].find((x) => x.localName === 'id' && /relationships/i.test(x.namespaceURI || x.name))?.value || [...sh.attributes].find((x) => x.localName === 'id')?.value;
+      const rel = rels.find((r) => r.getAttribute('Id') === rid); if (!rel) continue;
+      const t = rel.getAttribute('Target').replace(/\\/g, '/');
+      let path = t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, ''); path = path.replace(/[^/]+\/\.\.\//g, '');
+      out.push({ name: sh.getAttribute('name') || '', path });
     }
   }
-  if (!path || !(await z.get(path))) {
-    const cand = z.names.filter((n) => /(^|\/)worksheets\/[^/]+\.xml$/i.test(n)).sort();
-    if (!cand.length) throw new Error(wbx ? '시트를 찾지 못했어요. 엑셀에서 "다른 이름으로 저장 → Excel 통합 문서(.xlsx)"로 다시 저장해 올려 주세요.' : '엑셀(.xlsx) 파일이 아니에요');
-    path = cand.find((n) => /sheet1\.xml$/i.test(n)) || cand[0];
-  }
+  return { list: out, wbx };
+}
+async function sharedOf(z) {
   const shared = [], ss = await z.get('xl/sharedStrings.xml');
-  if (ss) for (const si of tags(parse(ss), 'si')) {
-    let t = ''; for (const x of tags(si, 't')) { const pn = x.parentNode.localName; if (pn === 'si' || pn === 'r') t += x.textContent; } shared.push(t);
+  if (ss) for (const si of xtags(xparse(ss), 'si')) {
+    let t = ''; for (const x of xtags(si, 't')) { const pn = x.parentNode.localName; if (pn === 'si' || pn === 'r') t += x.textContent; } shared.push(t);
   }
-  const sx = await z.get(path); if (!sx) throw new Error('시트를 읽지 못했어요');
+  return shared;
+}
+function sheetRows(sx, shared) {
   const rows = []; let rAuto = 0;
-  for (const row of tags(parse(sx), 'row')) {
+  for (const row of xtags(xparse(sx), 'row')) {
     const rv = Number(row.getAttribute('r')), ri = Number.isFinite(rv) && rv > 0 ? rv - 1 : rAuto; rAuto = ri + 1;
     const arr = []; let cAuto = 0;
-    for (const c of tags(row, 'c')) {
+    for (const c of xtags(row, 'c')) {
       const m = /^([A-Z]+)/i.exec(c.getAttribute('r') || '');
       let col = cAuto; if (m) { col = 0; for (const ch of m[1].toUpperCase()) col = col * 26 + ch.charCodeAt(0) - 64; col--; }
       cAuto = col + 1;
-      const t = c.getAttribute('t'), v = tags(c, 'v')[0];
+      const t = c.getAttribute('t'), v = xtags(c, 'v')[0];
       let val = '';
       if (t === 's') val = shared[Number(v && v.textContent)] || '';
-      else if (t === 'inlineStr') val = tags(c, 't').map((x) => x.textContent).join('');
+      else if (t === 'inlineStr') val = xtags(c, 't').map((x) => x.textContent).join('');
       else if (v) val = t === 'str' || t === 'e' || t === 'd' ? v.textContent : t === 'b' ? (v.textContent === '1' ? 'TRUE' : 'FALSE') : (isNaN(Number(v.textContent)) ? v.textContent : Number(v.textContent));
       arr[col] = val;
     }
     rows[ri] = Array.from(arr, (x) => (x == null ? '' : x));
   }
   return Array.from(rows, (r) => r || []);
+}
+async function readXlsx(buf) {
+  // 엑셀·한셀·구글 시트·넘버스 등 여러 프로그램이 저장한 파일을 모두 읽도록 (태그 앞 접두어, strict 형식 등) — 첫 번째 시트만
+  const z = unzip(buf), { list, wbx } = await sheetList(z);
+  let path = list[0] ? list[0].path : null;
+  if (!path || !(await z.get(path))) {
+    const cand = z.names.filter((n) => /(^|\/)worksheets\/[^/]+\.xml$/i.test(n)).sort();
+    if (!cand.length) throw new Error(wbx ? '시트를 찾지 못했어요. 엑셀에서 "다른 이름으로 저장 → Excel 통합 문서(.xlsx)"로 다시 저장해 올려 주세요.' : '엑셀(.xlsx) 파일이 아니에요');
+    path = cand.find((n) => /sheet1\.xml$/i.test(n)) || cand[0];
+  }
+  const sx = await z.get(path); if (!sx) throw new Error('시트를 읽지 못했어요');
+  return sheetRows(sx, await sharedOf(z));
+}
+/* 모든 시트: [{ name, rows }] */
+async function readXlsxAll(buf) {
+  const z = unzip(buf), { list, wbx } = await sheetList(z), shared = await sharedOf(z), out = [];
+  for (const sh of list) { const sx = await z.get(sh.path); if (sx) out.push({ name: sh.name, rows: sheetRows(sx, shared) }); }
+  if (!out.length) {
+    const cand = z.names.filter((n) => /(^|\/)worksheets\/[^/]+\.xml$/i.test(n)).sort();
+    if (!cand.length) throw new Error(wbx ? '시트를 찾지 못했어요' : '엑셀(.xlsx) 파일이 아니에요');
+    for (const n of cand) out.push({ name: n.split('/').pop().replace(/\.xml$/i, ''), rows: sheetRows(await z.get(n), shared) });
+  }
+  return out;
+}
+/* 업로드한 파일의 모든 시트 (.xlsx는 시트마다, .csv 등은 한 장) */
+async function readTableSheets(file) {
+  const buf = await file.arrayBuffer(), u8 = new Uint8Array(buf);
+  if (u8[0] === 0x50 && u8[1] === 0x4b) return readXlsxAll(buf);
+  return [{ name: String(file.name || '').replace(/\.[^.]+$/, ''), rows: await readTableFile(file) }];
 }
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
@@ -293,6 +321,6 @@ function openExport(opt) {
   document.body.append(ov); hint(); setGo();
 }
 
-APP.xl = { readTableFile, buildXlsx, saveBlob, parseCsv, zipStore };
+APP.xl = { readTableFile, readTableSheets, buildXlsx, saveBlob, parseCsv, zipStore };
 APP.exporter = { open: openExport, tableCanvas, seatCanvas, saveCanvas, wait, loadFonts };
 })();

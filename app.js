@@ -53,20 +53,21 @@ const ERR = {
 const errMsg = (e) => (e.message === 'LOCKED' && e.wait ? `비밀번호를 여러 번 틀려서 잠겼습니다. ${e.wait}분 뒤에 다시 해 보세요.` : ERR[e.message] || ('오류: ' + e.message));
 
 /* ---------- 상태 ---------- */
-const defaultSeat = () => ({ cols: 6, rows: 5, cells: Array(30).fill(1), gw: 2, gh: 1, colNames: [], mode: 'mixed', teams: [], teamBalance: false, fixed: [], avoid: [], noRepeat: 0 });
-const normSeat = (x) => { const o = Object.assign(defaultSeat(), x || {}); if (o.mode === 'balanced') { o.mode = 'mixed'; o.teamBalance = true; } if (!['mixed', 'same', 'random'].includes(o.mode)) o.mode = 'mixed'; if (!Array.isArray(o.teams)) o.teams = []; return o; };
+const defaultSeat = () => ({ cols: 6, rows: 5, cells: Array(30).fill(1), gw: 2, gh: 1, colNames: [], mode: 'mixed', teams: [], teamBalance: false, fixed: [], avoid: [], noRepeat: 0, sg: [] });
+const normSeat = (x) => { const o = Object.assign(defaultSeat(), x || {}); if (o.mode === 'balanced') { o.mode = 'mixed'; o.teamBalance = true; } if (!['mixed', 'same', 'random'].includes(o.mode)) o.mode = 'mixed'; if (!Array.isArray(o.teams)) o.teams = []; if (!Array.isArray(o.sg)) o.sg = []; return o; };
 const S = {
   token: null, email: '', unlocked: false, pw: '', defaultPw: true,
   roster: [], seat: defaultSeat(), boards: [],
   tab: 'board', setupSub: 'roster',
   rosterDraft: null, rosterDirty: false, showPaste: false, showUpload: false,
-  seatDraft: null, seatUi: { editMode: 'move', sel: null, pick: null },
+  seatDraft: null, seatUi: { editMode: 'gender', sel: null, pick: null },
   curBoard: null, saveText: ''
 };
 const TABS = [
   { id: 'setup', name: '학급 기초설정', pw: true },
   { id: 'student', name: '학생 관리', pw: true },
   { id: 'grade', name: '성적 관리', pw: true },
+  { id: 'sched', name: '학급일정 관리' },
   { id: 'seat', name: '자리 관리' },
   { id: 'role', name: '역할 관리' },
   { id: 'contest', name: '대회 관리' },
@@ -87,7 +88,8 @@ const CLEAR_ITEMS = [
   ['role', '역할 관리 - 저장된 역할', '저장한 역할표 전체'],
   ['roleForm', '역할 관리 - 역할 양식', '올려 둔 양식(PDF·사진) 파일과 칸 설정'],
   ['manito', '뽑기 - 마니또 내역', '저장한 마니또 기록 전체'],
-  ['links', '바로가기', '저장한 바로가기 카드·섹션 전체']
+  ['links', '바로가기', '저장한 바로가기 카드·섹션 전체'],
+  ['sched', '학급일정 관리', '달력에 적은 일정과 파일로 가져온 일정 전체 (학급보드판의 다가오는 일정도 함께 비어요)']
 ];
 function clearPlan(t) {
   const prefixes = [];
@@ -99,6 +101,7 @@ function clearPlan(t) {
   if (t.has('roleForm')) prefixes.push('role:form:');
   if (t.has('manito')) prefixes.push('draw:manito');
   if (t.has('links')) prefixes.push('links:');
+  if (t.has('sched')) prefixes.push('sched:');
   return { prefixes, files: t.has('roleForm'), gradeCfg: t.has('perf') || t.has('evals') ? { perf: t.has('perf'), evals: t.has('evals') } : null };
 }
 
@@ -549,6 +552,11 @@ async function collectBackup(sel) {
     (L.items || []).forEach((x) => { if (x.type === 'section') sec = x.title; else rows.push(['바로가기', sec, x.title, x.url, x.note || '']); });
     out.push({ name: '바로가기', rows });
   }
+  if (sel.has('sched')) {
+    const d = await kv1('sched:main'), WDS = '일월화수목금토';
+    const ev = Object.values((d && d.ev) || {}).filter((a) => Array.isArray(a) && a[0]).sort((a, b) => String(a[0]).localeCompare(String(b[0])) || (a[1] || 0) - (b[1] || 0));
+    out.push({ name: '학급일정', rows: [['날짜', '요일', '교시', '내용', '구분'], ...ev.map((a) => { const [y, m, dd] = String(a[0]).split('-').map(Number); return [a[0], WDS[new Date(y, m - 1, dd).getDay()] || '', a[1] ? a[1] + '교시' : '일정', a[2], [(a[3] & 1) ? '가져옴' : '직접', (a[3] & 2) ? '공지' : ''].filter(Boolean).join(' · ')]; })] });
+  }
   return out.filter((x) => x.rows.length > 1);
 }
 
@@ -821,16 +829,24 @@ async function seatFlush() {
 }
 S.seatFlush = seatFlush;
 function seatEditor() {
-  if (!S.seatDraft) { S.seatDraft = clone(S.seat); S.seatUi = { editMode: 'move', sel: null, pick: null }; }
+  if (!S.seatDraft) { S.seatDraft = clone(S.seat); S.seatUi = { editMode: 'gender', sel: null, pick: null }; }
+  if (!Array.isArray(S.seatDraft.sg)) S.seatDraft.sg = [];
   const d = S.seatDraft, ui = S.seatUi;
   const stuName = (n) => { const s = S.roster.find((x) => Number(x.num) === Number(n)); return s ? s.name : n + '번'; };
   const rerender = () => { seatAuto(); renderPage(); };
   const active = d.cells.filter(Boolean).length;
 
-  const swap = (a, b) => {
-    [d.cells[a], d.cells[b]] = [d.cells[b], d.cells[a]];
-    d.fixed.forEach((f) => { if (f.idx === a) f.idx = b; else if (f.idx === b) f.idx = a; });
-    d.teams.forEach((t) => { t.cells = t.cells.map((i) => (i === a ? b : i === b ? a : i)); });
+  /* 남녀 위치: d.sg[칸] = 'm'(남학생 자리) / 'f'(여학생 자리) / ''(상관없음) */
+  const sgOf = (i) => (d.sg && d.sg[i]) || '';
+  const setSg = (i, v) => { d.sg = d.sg || []; while (d.sg.length < d.cells.length) d.sg.push(''); d.sg[i] = v; if (!d.sg.some(Boolean)) d.sg = []; };
+  const autoSg = (kind) => {   // kind: 'mixed' 짝은 남녀(엇갈리게) / 'same' 짝은 같은 성별(짝마다 번갈아)
+    d.sg = d.cells.map((on, i) => {
+      if (!on) return '';
+      const r = Math.floor(i / d.cols), c = i % d.cols;
+      const k = kind === 'mixed' ? (c + r) % 2 : (Math.floor(c / Math.max(1, d.gw)) + Math.floor(r / Math.max(1, d.gh))) % 2;
+      return k ? 'f' : 'm';
+    });
+    rerender();
   };
   if (!ui.teamSel) ui.teamSel = [];
   if (!Array.isArray(d.teams)) d.teams = [];
@@ -853,13 +869,14 @@ function seatEditor() {
     }
     if (ui.editMode === 'toggle') {
       d.cells[i] = d.cells[i] ? 0 : 1;
-      if (!d.cells[i]) { d.fixed = d.fixed.filter((f) => f.idx !== i); dropFromTeams([i]); }
+      if (!d.cells[i]) { d.fixed = d.fixed.filter((f) => f.idx !== i); dropFromTeams([i]); if (sgOf(i)) setSg(i, ''); }
     } else if (ui.editMode === 'team') {
       if (!d.cells[i]) return toast('사용하지 않는 자리입니다', true);
       const k = ui.teamSel.indexOf(i); if (k >= 0) ui.teamSel.splice(k, 1); else ui.teamSel.push(i);
-    } else if (ui.sel == null) ui.sel = i;
-    else if (ui.sel === i) ui.sel = null;
-    else { swap(ui.sel, i); ui.sel = null; }
+    } else {   // 남녀 위치: 누를 때마다 남 → 여 → 상관없음
+      if (!d.cells[i]) return toast('사용하지 않는 자리입니다', true);
+      setSg(i, { '': 'm', m: 'f', f: '' }[sgOf(i)]);
+    }
     rerender();
   };
   const resize = (cols, rows) => {
@@ -868,6 +885,7 @@ function seatEditor() {
     d.cells.forEach((v, i) => { const j = map(i); if (j >= 0) nc[j] = v; });
     d.fixed = d.fixed.map((f) => ({ ...f, idx: map(f.idx) })).filter((f) => f.idx >= 0 && nc[f.idx]);
     d.teams = d.teams.map((t) => ({ ...t, cells: t.cells.map(map).filter((i) => i >= 0 && nc[i]) })).filter((t) => t.cells.length); ui.teamSel = [];
+    if ((d.sg || []).some(Boolean)) { const ns = Array(cols * rows).fill(''); d.sg.forEach((v, i) => { const j = map(i); if (j >= 0 && v) ns[j] = v; }); d.sg = ns.some(Boolean) ? ns : []; }
     d.cells = nc; d.cols = cols; d.rows = rows; ui.sel = null; rerender();
   };
 
@@ -877,8 +895,9 @@ function seatEditor() {
       const gi = (Math.floor(c / d.gw) + Math.floor(r / d.gh)) % 2;
       const fx = d.fixed.find((f) => f.idx === i);
       const ti = teamOf.get(i), tsel = ui.teamSel.includes(i);
-      return h('div', { class: `seat ${on ? 'on ' + (gi ? 'gb' : 'ga') : 'off'}${ui.sel === i || tsel ? ' sel' : ''}${ui.pick != null && on ? ' pickable' : ''}`, style: on && ti != null ? `background:${TEAM_COLORS[ti % TEAM_COLORS.length]}` : null, onclick: () => onCell(i) },
-        on ? [fx ? h('span', { class: 'fixed-mark' }, h('small', null, '고정'), stuName(fx.num)) : h('span', { class: 'snum' }, String(i + 1)), ti != null ? h('span', { class: 'tname' }, d.teams[ti].name) : null] : '사용 안 함');
+      const sg = on ? sgOf(i) : '';
+      return h('div', { class: `seat ${on ? 'on ' + (gi ? 'gb' : 'ga') : 'off'}${sg ? ' sg-' + sg : ''}${ui.sel === i || tsel ? ' sel' : ''}${ui.pick != null && on ? ' pickable' : ''}`, style: on && ti != null ? `background:${TEAM_COLORS[ti % TEAM_COLORS.length]}` : null, onclick: () => onCell(i) },
+        on ? [fx ? h('span', { class: 'fixed-mark' }, h('small', null, '고정'), stuName(fx.num)) : h('span', { class: 'snum' }, String(i + 1)), sg ? h('span', { class: 'sg-tag ' + sg }, sg === 'm' ? '남' : '여') : null, ti != null ? h('span', { class: 'tname' }, d.teams[ti].name) : null] : '사용 안 함');
     }));
 
   const sizeIn = (val, onch) => h('input', { class: 'n', type: 'number', min: 1, max: 12, value: val, onchange: onch });
@@ -906,15 +925,37 @@ function seatEditor() {
   const seatSave = h('button', { class: 'sm seat-save', 'data-noic': '1', title: '배치표를 바꾼 뒤 눌러야 자리 관리·뽑기에 반영돼요', onclick: doSave }, '배치표 저장');
   const cardH = (title) => h('div', { class: 'card-h' }, h('h3', null, title));
   S.seatDirty = isDirty;
+  const sgPanel = () => {
+    const sg = d.sg || [], on = (i) => d.cells[i];
+    const mS = sg.filter((v, i) => v === 'm' && on(i)).length, fS = sg.filter((v, i) => v === 'f' && on(i)).length, free = active - mS - fS;
+    const mN = S.roster.filter((x) => x.gender === '남').length, fN = S.roster.filter((x) => x.gender === '여').length;
+    const warn = [];
+    if (mS + fS) {
+      if (mN > mS + free) warn.push(`남학생 ${mN}명이 앉을 자리(남학생 자리 ${mS} + 상관없음 ${free})가 모자라요.`);
+      if (fN > fS + free) warn.push(`여학생 ${fN}명이 앉을 자리(여학생 자리 ${fS} + 상관없음 ${free})가 모자라요.`);
+      if (d.mode === 'random') warn.push('지금 규칙이 "짝 성별 상관 없음"이에요. 남녀 위치는 그대로 지켜서 배치해요.');
+    }
+    return h('div', { class: 'banner sg-panel' },
+      h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' },
+        h('span', { class: 'sg-tag m' }, '남'), h('span', null, `남학생 자리 ${mS} / 남학생 ${mN}명`),
+        h('span', { class: 'sg-tag f' }, '여'), h('span', null, `여학생 자리 ${fS} / 여학생 ${fN}명`),
+        h('span', { class: 'muted' }, `상관없음 ${free}`), h('div', { style: 'flex:1' }),
+        h('button', { class: 'sm', 'data-noic': '1', title: '짝끼리 남녀가 되도록 엇갈려 채워요', onclick: () => autoSg('mixed') }, '자동: 짝 남녀'),
+        h('button', { class: 'sm', 'data-noic': '1', title: '짝끼리 같은 성별이 되도록 짝마다 번갈아 채워요', onclick: () => autoSg('same') }, '자동: 짝 동성'),
+        h('button', { class: 'sm ghost', 'data-noic': '1', disabled: !(mS + fS), onclick: () => { d.sg = []; rerender(); } }, '모두 지우기')),
+      h('div', { class: 'muted', style: 'margin-top:6px;line-height:1.6' }, '자리를 누를 때마다 남 → 여 → 상관없음으로 바뀌어요. 정해 둔 자리에는 그 성별 학생만 앉혀요. (아무 자리도 정하지 않으면 아래 "자리 배치 규칙"대로 짝을 맞춰요)'),
+      warn.length ? h('div', { class: 'err', style: 'margin-top:4px' }, warn.join(' ')) : null);
+  };
   const left = h('div', { class: 'card' },
     h('div', { class: 'row gap' },
       h('span', null, '가로'), colsIn, h('span', null, '× 세로'), rowsIn,
       h('span', { class: 'muted' }, `사용 자리 ${active}개 / 학생 ${S.roster.length}명`), h('div', { style: 'flex:1' }), h('span', { class: 'muted seat-state' }, S.seatStat || ''), seatSave),
     active < S.roster.length ? h('div', { class: 'banner warn' }, '사용 자리가 학생 수보다 적습니다.') : null,
     h('div', { class: 'row gap radios' },
-      h('label', null, h('input', { type: 'radio', name: 'em', checked: ui.editMode === 'move', onchange: () => { ui.editMode = 'move'; ui.sel = null; rerender(); } }), '자리 이동 (두 자리를 차례로 누르면 서로 바뀜)'),
+      h('label', null, h('input', { type: 'radio', name: 'em', checked: ui.editMode === 'gender', onchange: () => { ui.editMode = 'gender'; ui.sel = null; rerender(); } }), '남녀 위치 설정 (누를 때마다 남 → 여 → 상관없음)'),
       h('label', null, h('input', { type: 'radio', name: 'em', checked: ui.editMode === 'toggle', onchange: () => { ui.editMode = 'toggle'; ui.sel = null; rerender(); } }), '사용 안 함 켜고 끄기'),
       h('label', null, h('input', { type: 'radio', name: 'em', checked: ui.editMode === 'team', onchange: () => { ui.editMode = 'team'; ui.sel = null; rerender(); } }), '모둠 지정 (여러 자리를 누른 뒤 "모둠 만들기")')),
+    ui.editMode === 'gender' ? sgPanel() : null,
     ui.editMode === 'team' ? h('div', { class: 'banner' }, h('div', { class: 'row' }, h('span', null, `선택한 자리 ${ui.teamSel.length}개`),
       h('button', { class: 'sm primary', onclick: makeTeam }, '모둠 만들기'),
       h('button', { class: 'sm', onclick: () => { if (!ui.teamSel.length) return; dropFromTeams(ui.teamSel); ui.teamSel = []; rerender(); } }, '모둠에서 빼기'),

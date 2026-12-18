@@ -39,8 +39,31 @@ function teamGroups(geo, asg) {
   return g;
 }
 
+/* 짝: 같은 묶음 안에서 바로 옆(가로) 자리. 묶음 가로가 1칸이면 위아래 자리 */
+function matesOf(geo) {
+  if (geo._mates) return geo._mates;
+  const out = [], C = geo.cols, n = geo.cells.length;
+  for (let i = 0; i < n; i++) {
+    if (!geo.cells[i]) continue;
+    const r = Math.floor(i / C), c = i % C;
+    if (geo.gw >= 2) { if (c + 1 < C && Math.floor(c / geo.gw) === Math.floor((c + 1) / geo.gw) && geo.cells[i + 1]) out.push([i, i + 1]); }
+    else if (geo.gh >= 2) { const j = i + C; if (j < n && Math.floor(r / geo.gh) === Math.floor((r + 1) / geo.gh) && geo.cells[j]) out.push([i, j]); }
+  }
+  Object.defineProperty(geo, '_mates', { value: out, enumerable: false, writable: true });
+  return out;
+}
 function costOf(geo, cfg, asg, gender, hist) {
-  let cost = 0; const info = { avoid: [], repeat: 0, skew: [] };
+  let cost = 0; const info = { avoid: [], repeat: 0, skew: [], sgMiss: 0 };
+  // 남녀 위치를 정한 자리에는 그 성별만 (아주 크게 벌점)
+  const sg = cfg.sg || [];
+  if (sg.length) asg.forEach((n, i) => { const want = sg[i]; if (!want || n == null) return; const g = gender[n]; if (g && g !== (want === 'm' ? '남' : '여')) { cost += 80; info.sgMiss++; } });
+  // 짝 남녀·동성 규칙은 바로 옆 짝끼리만 셈 (4인·6인 모둠에서도 옆자리 짝이 맞도록). 반복 방지보다 먼저 지키도록 벌점을 크게
+  matesOf(geo).forEach(([x, y]) => {
+    const ga = asg[x] != null ? gender[asg[x]] : '', gb = asg[y] != null ? gender[asg[y]] : '';
+    if (!ga || !gb) return;
+    if (cfg.mode === 'mixed' && ga === gb) cost += 10;
+    if (cfg.mode === 'same' && ga !== gb) cost += 10;
+  });
   const groups = groupsOf(geo, asg), pos = new Map();
   asg.forEach((n, i) => { if (n != null) pos.set(n, i); });
   const males = [...pos.keys()].filter((n) => gender[n] === '남').length, females = [...pos.keys()].filter((n) => gender[n] === '여').length;
@@ -48,9 +71,6 @@ function costOf(geo, cfg, asg, gender, hist) {
   const pairs = new Set();
   groups.forEach((mem) => {
     for (let i = 0; i < mem.length; i++) for (let j = i + 1; j < mem.length; j++) {
-      const ga = gender[mem[i]], gb = gender[mem[j]];
-      if (cfg.mode === 'mixed' && ga && gb && ga === gb) cost += 3;
-      if (cfg.mode === 'same' && ga && gb && ga !== gb) cost += 3;
       pairs.add(pairKey(mem[i], mem[j]));
     }
   });
@@ -76,6 +96,7 @@ function costOf(geo, cfg, asg, gender, hist) {
 
 function arrange(cfg, hist) {
   const geo = { cols: cfg.cols, rows: cfg.rows, gw: cfg.gw, gh: cfg.gh, cells: cfg.cells.slice(), teams: (cfg.teams || []).map((t) => ({ name: t.name, cells: t.cells.slice() })) };
+  cfg = { ...cfg, sg: (cfg.sg || []).some(Boolean) ? cfg.sg : [] };
   const roster = APP.roster(), gender = {}; roster.forEach((s) => { gender[s.num] = s.gender; });
   const active = []; geo.cells.forEach((on, i) => on && active.push(i));
   const asg = new Array(geo.cells.length).fill(null);
@@ -84,15 +105,24 @@ function arrange(cfg, hist) {
   const free = active.filter((i) => !fixedSeats.has(i));
   const pool = roster.filter((s) => !fixedNums.has(s.num)).map((s) => s.num);
   if (pool.length > free.length) return { error: `사용 자리(${active.length}개)가 학생(${roster.length}명)보다 적어요. 학급 기초설정에서 자리를 늘려 주세요.` };
-  while (pool.length < free.length) pool.push(null);
-  for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
-  free.forEach((seat, k) => { asg[seat] = pool[k]; });
+  const mix = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  // 처음 자리: 남학생은 남학생 자리부터, 여학생은 여학생 자리부터, 나머지는 '상관없음' 자리에 (넘치면 남는 자리 아무 곳)
+  const sg = cfg.sg || [], want = (i) => sg[i] || '';
+  const seatsM = mix(free.filter((i) => want(i) === 'm')), seatsF = mix(free.filter((i) => want(i) === 'f')), seatsO = mix(free.filter((i) => !want(i)));
+  const boys = mix(pool.filter((n) => gender[n] === '남')), girls = mix(pool.filter((n) => gender[n] === '여')), etc = mix(pool.filter((n) => gender[n] !== '남' && gender[n] !== '여'));
+  const left = [];
+  const sit = (people, seats) => { people.forEach((n) => { if (seats.length) asg[seats.pop()] = n; else left.push(n); }); };
+  sit(boys, seatsM); sit(girls, seatsF);
+  const rest = mix([...left.splice(0), ...etc]); sit(rest, seatsO);
+  const remain = mix([...seatsM, ...seatsF, ...seatsO]); left.forEach((n) => { asg[remain.pop()] = n; });
+  remain.forEach((i) => { asg[i] = null; });
   let cur = costOf(geo, cfg, asg, gender, hist);
   if (free.length > 1) {
     const iters = 9000;
     for (let it = 0; it < iters; it++) {
       const T = 3 * Math.pow(0.02 / 3, it / iters);
       const a = free[Math.floor(Math.random() * free.length)], b = free[Math.floor(Math.random() * free.length)];
+      if (want(a) !== want(b) && sg.length && (want(a) || want(b)) && asg[a] != null && asg[b] != null && gender[asg[a]] !== gender[asg[b]] && Math.random() < 0.9) continue;   // 남녀 자리끼리 맞바꾸기는 대부분 건너뜀 (빠르게)
       if (a === b || asg[a] === asg[b]) continue;
       [asg[a], asg[b]] = [asg[b], asg[a]];
       const nx = costOf(geo, cfg, asg, gender, hist);
@@ -100,6 +130,7 @@ function arrange(cfg, hist) {
     }
   }
   const notes = [];
+  if (cur.info.sgMiss) notes.push(`남녀 위치를 지키지 못한 자리가 ${cur.info.sgMiss}개 있어요 (그 성별 학생 수보다 정한 자리가 적거나 고정 자리 때문)`);
   if (cur.info.avoid.length) notes.push('기피 설정을 지키지 못한 학생: ' + cur.info.avoid.join(', '));
   if (cur.info.skew.length) notes.push('남녀 비율이 많이 치우친 모둠: ' + cur.info.skew.map((x) => `${x.name} (남${x.m}:여${x.f})`).join(', '));
   if (cur.info.repeat) notes.push(`최근에 같은 짝·모둠이 된 조합이 ${cur.info.repeat}쌍 있어요`);
@@ -180,10 +211,11 @@ function view(redraw) {
   const by = rosterBy();
   const paint = (c, n, extra) => {
     const s = n != null ? by[n] : null;
-    c.el.className = 'pseat ' + (geo.cells[c.idx] ? 'on ' + (((Math.floor(c.idx / geo.cols / geo.gh) + Math.floor((c.idx % geo.cols) / geo.gw)) % 2) ? 'gb' : 'ga') : 'off') + (s ? ' ' + APP.gcls(s.gender) : '') + (extra ? ' ' + extra : '');
+    c.el.className = 'pseat ' + (geo.cells[c.idx] ? 'on ' + (((Math.floor(c.idx / geo.cols / geo.gh) + Math.floor((c.idx % geo.cols) / geo.gw)) % 2) ? 'gb' : 'ga') : 'off') + (s ? ' ' + APP.gcls(s.gender) : '') + (!asg && geo.cells[c.idx] && (cfg.sg || [])[c.idx] ? ' empty sg-' + cfg.sg[c.idx] : '') + (extra ? ' ' + extra : '');
     const ti = tmap.get(c.idx);
     c.el.replaceChildren(...(n != null ? [h('span', { class: 'pno' }, n), h('span', { class: 'pnm' }, s ? s.name : n + '번'), ti != null ? h('span', { class: 'tchip', style: `background:${TEAM_COLORS[ti % TEAM_COLORS.length]}` }, geo.teams[ti].name) : null].filter(Boolean) : []));
     if (!geo.cells[c.idx]) c.el.textContent = '';
+    else if (n == null && !asg && (cfg.sg || [])[c.idx]) c.el.replaceChildren(h('span', { class: 'sg-tag ' + cfg.sg[c.idx] }, cfg.sg[c.idx] === 'm' ? '남' : '여'));
   };
   geo.cells.forEach((on, i) => {
     const c = { idx: i, el: h('div', { class: 'pseat', style: TG ? `grid-column:${colTrack[i % geo.cols]};grid-row:${rowTrack[Math.floor(i / geo.cols)]}` : null }) };
@@ -357,7 +389,8 @@ function view(redraw) {
 
   return h('div', null,
     h('div', { class: 'card seat-tools' },
-      h('div', { class: 'row gap' }, shuffleBtn, manBtn, skipBtn, saveBtn, loadSel, delBtn, exportBtn, teamTog, sound)),
+      h('div', { class: 'row gap' }, shuffleBtn, manBtn, skipBtn, saveBtn, loadSel, delBtn, exportBtn, teamTog, sound, h('div', { style: 'flex:1' }),
+        h('button', { class: 'seat-cfg', title: '학급 기초설정 → 학급 자리 배치로 가기 (자리 모양·남녀 위치·배치 규칙)', onclick: () => { S.setupSub = 'seat'; APP.go('setup'); } }, '자리 설정'))),
     manualPanel(),
     h('div', { class: 'card seat-view' },
       banner,

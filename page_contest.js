@@ -7,8 +7,8 @@ const { h, toast, errMsg } = APP;
 const C = { index: null, cache: {}, cur: null, pend: false, cv: false, bmode: 'h', missing: new Set(), seen: null, deleted: new Set(), unsaved: null };
 APP.onClear.push(() => { C.index = null; C.cache = {}; C.cur = null; C.missing = new Set(); C.seen = null; C.deleted = new Set(); C.unsaved = null; });
 APP.onRefresh(async () => { if (typeof flushContest === 'function') await flushContest(); C.index = null; C.cache = {}; });
-try { const p = JSON.parse(localStorage.getItem('contest_view') || '{}'); C.pend = !!p.pend; C.cv = !!p.cv; C.bmode = p.bmode || 'h'; } catch (e) { /* 기본 */ }
-const saveView = () => { try { localStorage.setItem('contest_view', JSON.stringify({ pend: C.pend, cv: C.cv, bmode: C.bmode })); } catch (e) { /* 저장 안 됨 */ } };
+try { const p = JSON.parse(localStorage.getItem('contest_view') || '{}'); C.pend = !!p.pend; C.cv = !!p.cv; C.bmode = p.bmode || 'h'; C.sort = ['asc', 'desc'].includes(p.sort) ? p.sort : 'order'; } catch (e) { /* 기본 */ }
+const saveView = () => { try { localStorage.setItem('contest_view', JSON.stringify({ pend: C.pend, cv: C.cv, bmode: C.bmode, sort: C.sort })); } catch (e) { /* 저장 안 됨 */ } };
 
 const UNIT = { individual: '개인', team: '팀', class: '반대항' };
 const SCORING = [['score', '득점·실점'], ['sets', '세트 스코어'], ['wdl', '승·무·패']];
@@ -52,7 +52,7 @@ function bracket(c, dv) {
       let a, b, bye = false;
       if (r === 0) { a = SL[2 * i]; b = SL[2 * i + 1]; bye = a == null || b == null; } else { a = rounds[r - 1][2 * i].w; b = rounds[r - 1][2 * i + 1].w; }
       const key = `${P}t${r}-${i}`, res = a != null && b != null ? c.res[key] || null : null;
-      const m = { key, r, i, a: a ?? null, b: b ?? null, bye, res, name: roundName(cnt), div: dv || '' };
+      const m = { key, r, i, a: a ?? null, b: b ?? null, bye, res, name: roundName(cnt), div: dv || '', ...((c.sched || {})[key] || {}) };
       m.w = bye ? (a ?? b ?? null) : res ? (res.w === 'a' ? a : res.w === 'b' ? b : null) : null;
       m.l = !bye && res ? (res.w === 'a' ? b : res.w === 'b' ? a : null) : null;
       ms.push(m);
@@ -61,7 +61,7 @@ function bracket(c, dv) {
     rounds.push(ms);
   }
   let third = null;
-  if (c.third && R >= 2) { const sf = rounds[R - 2]; const a = sf[0].l, b = sf[1].l; third = { key: P + 'third', third: true, a, b, res: a != null && b != null ? c.res[P + 'third'] || null : null, name: '3·4위전', court: cst, no: ++no, div: dv || '' }; }
+  if (c.third && R >= 2) { const sf = rounds[R - 2]; const a = sf[0].l, b = sf[1].l; third = { key: P + 'third', third: true, a, b, res: a != null && b != null ? c.res[P + 'third'] || null : null, name: '3·4위전', court: cst, no: ++no, div: dv || '', ...((c.sched || {})[P + 'third'] || {}) }; }
   return { rounds, third, final: rounds[R - 1][0], dv: dv || '' };
 }
 /* 리그 경기 순서: 빅매치는 뒤로, 한 차례(경기장 수만큼)에 같은 참가자가 겹치지 않게 */
@@ -189,8 +189,8 @@ const scText = (c, r) => (!r ? 'vs' : c.scoring === 'wdl' ? (r.w === 'a' ? '승 
 
 /* ---------- 저장 (경기·기록을 짧게 줄여서) ---------- */
 const keyOf = (id) => 'contest:c:' + id;
-const pack = (c) => ({ v: 2, ...c, matches: c.matches ? c.matches.map((m) => [m.a, m.b, m.r]) : undefined, res: Object.fromEntries(Object.entries(c.res || {}).map(([k, r]) => [k, [r.sa ?? null, r.sb ?? null, r.w]])) });
-const unpack = (o) => ({ ...o, matches: o.matches ? o.matches.map((m) => ({ a: m[0], b: m[1], r: m[2] })) : undefined, res: Object.fromEntries(Object.entries(o.res || {}).map(([k, r]) => [k, { sa: r[0], sb: r[1], w: r[2] }])), out: o.out || {}, big: o.big || {}, live: o.live || {} });
+const pack = (c) => ({ v: 2, ...c, matches: c.matches ? c.matches.map((m) => (m.date || m.period || m.place ? [m.a, m.b, m.r, m.date || null, m.period || null, m.place || null] : [m.a, m.b, m.r])) : undefined, res: Object.fromEntries(Object.entries(c.res || {}).map(([k, r]) => [k, [r.sa ?? null, r.sb ?? null, r.w]])) });
+const unpack = (o) => ({ ...o, matches: o.matches ? o.matches.map((m) => ({ a: m[0], b: m[1], r: m[2], ...(m[3] || m[4] || m[5] ? { date: m[3] || undefined, period: m[4] || undefined, place: m[5] || undefined } : {}) })) : undefined, res: Object.fromEntries(Object.entries(o.res || {}).map(([k, r]) => [k, { sa: r[0], sb: r[1], w: r[2] }])), out: o.out || {}, big: o.big || {}, live: o.live || {} });
 /* 예전 형식(v1) 대회 옮기기 */
 function migrate(o) {
   const ms = (o.matches || []).map((a) => ({ a: a[0] ?? null, b: a[1] ?? null, r: a[2] || 0, sa: a[5] ?? null, sb: a[6] ?? null, w: a[7] || 0, k: a[10] || null, p: a[11] || null }));
@@ -901,6 +901,7 @@ function wizard(onCreate) {
     } else if (step === 1) {
       content = h('div', null, h('div', { class: 'cz-opts three' }, big('unit', 'individual', '개인', '학생 한 명 한 명이 참가해요'), big('unit', 'team', '팀', '학생들을 모아 팀을 만들어요'), big('unit', 'class', '반대항', '반끼리 겨뤄요')),
         d.unit === 'class' ? setRow('반 숫자', '', stepper(d.classes, 2, 30, (v) => { d.classes = v; rd(); })) : null,
+        d.unit === 'class' ? h('p', { class: 'cz-note' }, '대회를 만들면 대진표만 먼저 생겨요. 경기 날짜·교시·장소는 만든 뒤 "경기 일정"에서 경기마다 하나씩 등록해요.') : null,
         d.unit !== 'class' && roster().length < 2 ? h('div', { class: 'banner warn' }, '명렬표가 비어 있어요. 학급 기초설정에서 먼저 입력해 주세요.') : null);
     } else if (step === 2) content = h('div', null, rulesBody(d, rd, isL, {}));
     else {
@@ -1043,25 +1044,94 @@ function reorderMatch(c, fromKey, toKey, after) {
   c.matches = order.map((k, n) => { const o = old(k); if (c.res[k]) res['m' + n] = c.res[k]; if (c.live[k]) live['m' + n] = true; return c.matches[o]; });
   c.res = res; c.live = live; c.manualOrder = true;
 }
+/* ---------- 경기 일정 (날짜 · 교시 · 장소: 모두 안 적어도 됨) ----------
+   리그는 경기(c.matches[i])에, 토너먼트는 경기 자리 번호(c.sched['t0-1'] 등)에 적어 둠 */
+const WD = ['일', '월', '화', '수', '목', '금', '토'];
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const fmtDay = (s) => { if (!s) return ''; const [y, m, d] = s.split('-').map(Number); return `${m}월 ${d}일(${WD[new Date(y, m - 1, d).getDay()]})`; };
+const hasSched = (x) => !!(x && (x.date || x.period || x.place));
+const schedChips = (x) => [x.date ? h('span', { class: 'cz-badge cz-sch' }, '📅 ' + fmtDay(x.date)) : null, x.period ? h('span', { class: 'cz-badge cz-sch' }, `${x.period}교시`) : null, x.place ? h('span', { class: 'cz-badge cz-sch' }, `📍 ${x.place}`) : null];
+const applySched = (m, d) => { const date = d.date || '', period = d.period || 0, place = String(d.place || '').trim(); if (date) m.date = date; else delete m.date; if (period) m.period = period; else delete m.period; if (place) m.place = place; else delete m.place; };
+/* 월을 고르면 오늘과 가장 가까운 해로 (12월에 3월을 고르면 다음 해 3월) */
+const yearFor = (mo) => { const t = new Date(), y = t.getFullYear(); return [y - 1, y, y + 1].map((yy) => [yy, Math.abs(new Date(yy, mo - 1, 15) - t)]).sort((p, q) => p[1] - q[1])[0][0]; };
+/* 일정 한 줄: [ 0월 ] [ 0일(요일) ] [ 0교시 ] [ 장소 ] — 모두 고르지 않아도 됨 */
+function schedLine(d) {
+  const st = { y: 0, m: 0, dd: 0 };
+  if (d.date) { const [y, m, dd] = d.date.split('-').map(Number); Object.assign(st, { y, m, dd }); }
+  const wrap = h('div', { class: 'cz-sline' });
+  const sync = () => { d.date = st.m && st.dd ? `${st.y}-${String(st.m).padStart(2, '0')}-${String(st.dd).padStart(2, '0')}` : ''; };
+  const draw = () => {
+    const days = st.m ? new Date(st.y, st.m, 0).getDate() : 31;
+    if (st.dd > days) st.dd = days;
+    const mSel = h('select', { class: 'cz-sel-m', onchange: (e) => { st.m = Number(e.target.value) || 0; if (st.m) st.y = yearFor(st.m); else st.dd = 0; sync(); draw(); } },
+      h('option', { value: 0 }, '-- 월'), Array.from({ length: 12 }, (_, i) => h('option', { value: i + 1, selected: st.m === i + 1 }, `${i + 1}월`)));
+    const dSel = h('select', { class: 'cz-sel-d', disabled: !st.m, onchange: (e) => { st.dd = Number(e.target.value) || 0; sync(); draw(); } },
+      h('option', { value: 0 }, '-- 일'), Array.from({ length: days }, (_, i) => h('option', { value: i + 1, selected: st.dd === i + 1 }, `${i + 1}일 (${WD[new Date(st.y, st.m - 1, i + 1).getDay()]})`)));
+    const pSel = h('select', { class: 'cz-sel-p', onchange: (e) => { d.period = Number(e.target.value) || 0; } },
+      h('option', { value: 0 }, '-- 교시'), Array.from({ length: 9 }, (_, i) => h('option', { value: i + 1, selected: d.period === i + 1 }, `${i + 1}교시`)));
+    const place = h('input', { class: 'cz-sel-pl', value: d.place || '', maxlength: 20, placeholder: '장소 (예: 체육관)', oninput: (e) => { d.place = e.target.value; } });
+    const today = h('button', { type: 'button', class: 'sm ghost', 'data-noic': '1', title: '오늘 날짜로', onclick: () => { const t = new Date(); Object.assign(st, { y: t.getFullYear(), m: t.getMonth() + 1, dd: t.getDate() }); sync(); draw(); } }, '오늘');
+    const clr = h('button', { type: 'button', class: 'sm ghost', 'data-noic': '1', title: '일정 비우기', onclick: () => { Object.assign(st, { m: 0, dd: 0 }); d.period = 0; d.place = ''; sync(); draw(); } }, '비우기');
+    wrap.replaceChildren(h('span', { class: 'cz-sl-ic' }, '📅'), mSel, dSel, today, pSel, place, clr);
+  };
+  draw();
+  return wrap;
+}
+/* 일정 저장 대상: 리그는 경기 자체, 토너먼트는 c.sched[자리] */
+function schedTarget(c, key) {
+  if (c.format === 'league') return c.matches[Number(String(key).slice(1))] || null;
+  c.sched = c.sched || {}; return c.sched[key] || (c.sched[key] = {});
+}
+function setSched(c, key, d) {
+  const m = schedTarget(c, key); if (!m) return;
+  applySched(m, d);
+  if (c.format !== 'league' && !hasSched(m)) delete c.sched[key];
+}
+/* 경기 카드 모양 창: 위에는 일정 한 줄, 아래에는 [A] VS [B] */
+function matchCard(sched, left, right, label) {
+  return h('div', { class: 'cz-mcard' }, label ? h('div', { class: 'cz-mcard-l' }, label) : null,
+    sched ? h('div', { class: 'cz-mcard-s' }, h('small', null, '일정 (적지 않아도 돼요)'), sched) : null,
+    h('div', { class: 'cz-mcard-v' }, left, h('span', { class: 'cz-mcard-vs' }, 'VS'), right));
+}
+/* 이미 있는 경기의 일정 등록·고치기 */
+function schedDialog(c, x, nm, onSave) {
+  const cur = c.format === 'league' ? c.matches[Number(String(x.key).slice(1))] : (c.sched || {})[x.key];
+  if (c.format === 'league' && !cur) return;
+  const d = { date: (cur && cur.date) || '', period: (cur && cur.period) || 0, place: (cur && cur.place) || '' };
+  const side = (i) => h('div', { class: 'cz-mcard-t' + (i == null ? ' tbd' : '') }, nm(i));
+  const label = `${x.no ? x.no + '경기' : ''}${x.name ? ' · ' + (x.rn && x.name !== '결승' ? `${x.name} ${x.rn}경기` : x.name) : ''}`.replace(/^ · /, '');
+  const body = h('div', null, matchCard(schedLine(d), side(x.a), side(x.b), label)), foot = h('div', { class: 'cz-foot-in' }), dl = dialog('경기 일정', body, foot, 'cz-mdlg');
+  foot.append(h('button', { class: 'ghost', disabled: !hasSched(cur), onclick: () => { setSched(c, x.key, {}); dl.close(); onSave(); toast('일정을 지웠어요'); } }, '일정 지우기'),
+    h('div', { class: 'row', style: 'gap:6px' }, h('button', { onclick: dl.close }, '취소'), h('button', { class: 'primary', onclick: () => { setSched(c, x.key, d); dl.close(); onSave(); toast('일정을 저장했어요'); } }, '저장')));
+}
 /* 리그에 경기 하나를 직접 추가 (지금 보이는 순서는 그대로 두고 맨 뒤에 붙임) */
-function addMatch(c, a, b) {
+function addMatch(c, a, b, sch) {
   const order = arranged(c).map((x) => x.key), res = {}, live = {};
   const ms = order.map((k, n) => { const o = Number(k.slice(1)); if (c.res[k]) res['m' + n] = c.res[k]; if (c.live[k]) live['m' + n] = true; return c.matches[o]; });
-  ms.push({ a, b, r: ms.reduce((mx, m) => Math.max(mx, m.r || 0), 0) + 1 });
+  const nm = { a, b, r: ms.reduce((mx, m) => Math.max(mx, m.r || 0), 0) + 1 };
+  if (sch) applySched(nm, sch);
+  ms.push(nm);
   c.matches = ms; c.res = res; c.live = live; c.manualOrder = true;
 }
+/* 경기 추가: 경기 카드 모양 — 일정 한 줄 + [0반 ▾] VS [0반 ▾] (반·팀·학생을 각각 골라요) */
 function addMatchDialog(c, nm, onSave) {
-  const d = { a: 0, b: 1 };
+  const d = { a: null, b: null, date: '', period: 0, place: '' };
+  const body = h('div'), foot = h('div', { class: 'cz-foot-in' }), dl = dialog('경기 추가', body, foot, 'cz-mdlg');
   const divTag = (i) => (c.split ? ` (${DIVN[divOf(c, i)] || ''})` : '');
-  const bOpts = () => c.entrants.map((_, i) => i).filter((i) => i !== d.a && (!c.split || divOf(c, i) === divOf(c, d.a)));
-  const body = h('div'), foot = h('div', { class: 'cz-foot-in' }), dl = dialog('경기 추가', body, foot);
+  const word = c.unit === 'class' ? '반' : c.unit === 'team' ? '팀' : '학생';
+  const sched = c.unit === 'class' ? schedLine(d) : null;   // 반대항만 일정. 일정 줄은 한 번만 만들어 입력하던 값이 남게
+  const pick = (k) => {
+    const other = k === 'a' ? 'b' : 'a';
+    const ok = (i) => i !== d[other] && (!c.split || d[other] == null || divOf(c, i) === divOf(c, d[other]));
+    return h('select', { class: 'cz-mcard-sel' + (d[k] != null ? ' on' : ''), onchange: (e) => { d[k] = e.target.value === '' ? null : Number(e.target.value); rd(); } },
+      h('option', { value: '' }, `${word} 고르기`),
+      c.entrants.map((_, i) => h('option', { value: i, selected: d[k] === i, disabled: !ok(i) }, nm(i) + divTag(i))));
+  };
   const rd = () => {
-    if (!bOpts().includes(d.b)) d.b = bOpts()[0];
-    body.replaceChildren(
-      h('p', { class: 'muted', style: 'margin:0 0 10px' }, '일정 맨 뒤에 새 경기를 붙여요. 같은 두 참가자의 경기가 이미 있어도 한 번 더(재경기) 추가할 수 있어요.'),
-      h('div', { class: 'field' }, h('label', null, '첫째'), h('select', { onchange: (e) => { d.a = Number(e.target.value); rd(); } }, c.entrants.map((_, i) => h('option', { value: i, selected: i === d.a }, nm(i) + divTag(i))))),
-      h('div', { class: 'field' }, h('label', null, '둘째'), h('select', { onchange: (e) => { d.b = Number(e.target.value); } }, bOpts().map((i) => h('option', { value: i, selected: i === d.b }, nm(i) + divTag(i))))));
-    foot.replaceChildren(h('div'), h('div', { class: 'row', style: 'gap:6px' }, h('button', { onclick: dl.close }, '취소'), h('button', { class: 'primary', disabled: d.b == null, onclick: () => { addMatch(c, d.a, d.b); dl.close(); onSave(); toast('경기를 추가했어요'); } }, '추가')));
+    body.replaceChildren(matchCard(sched, pick('a'), pick('b')));
+    const ready = d.a != null && d.b != null;
+    foot.replaceChildren(h('div', { class: 'muted' }, ready ? `${nm(d.a)} VS ${nm(d.b)} 경기를 맨 뒤에 추가해요` : `양쪽에서 ${word}을(를) 하나씩 골라 주세요`),
+      h('div', { class: 'row', style: 'gap:6px' }, h('button', { onclick: dl.close }, '취소'), h('button', { class: 'primary', disabled: !ready, onclick: () => { addMatch(c, d.a, d.b, sched ? d : null); dl.close(); onSave(); toast('경기를 추가했어요'); } }, '추가')));
   };
   rd();
 }
@@ -1090,6 +1160,7 @@ function compView(c, redraw) {
   const isL = c.format === 'league', out = c.out, big = c.big, live = c.live;
   const nm = (i) => (i != null && c.entrants[i] ? c.entrants[i].name : '미정');
   const list = allGames(c), shown = C.pend ? list.filter((x) => !x.res) : list;
+  const canSched = c.unit === 'class', sortMode = canSched ? (C.sort || 'order') : 'order', sortOn = sortMode !== 'order';   // 반대항(리그·토너먼트): 경기마다 일정 등록 + 날짜순 보기
   const total = list.length, played = list.filter((x) => x.res).length, pct = total ? Math.round(played / total * 100) : 0;
   const brs = isL ? [] : brackets(c), br = brs[0] || null, champ = !isL && brs.length === 1 && br.final.w != null ? nm(br.final.w) : null;
   const upd = () => { save(c); redraw(); };
@@ -1156,15 +1227,16 @@ function compView(c, redraw) {
     h('p', { class: 'muted', style: 'font-size:12px;margin:8px 0 0' }, '이름을 누르면 오늘 불참이나 빅매치를 정할 수 있어요.'));
 
   // 경기 한 줄
+  const schedBtn = (x) => h('button', { type: 'button', class: 'cz-schedbtn' + (x.date || x.period || x.place ? ' on' : ''), title: x.date || x.period || x.place ? '일정 고치기' : '일정 등록 (날짜·교시·장소)', onclick: (e) => { e.stopPropagation(); schedDialog(c, x, nm, upd); } }, x.date || x.period || x.place ? '✏️' : '📅 일정 등록');
   const mrow = (x, cvm) => {
     const lv = live[x.key] && !x.res, ho = !x.res && (out[x.a] || out[x.b]);
     const pill = h('span', { class: 'cz-live' + (lv ? ' on' : ''), title: '지금 경기 중이면 눌러서 표시해요', onclick: (e) => { e.stopPropagation(); if (live[x.key]) delete live[x.key]; else live[x.key] = true; upd(); } }, `${x.no}경기`);
     const side = (k) => h('b', { class: 'cz-m' + k + (x.res && x.res.w === k ? ' win' : '') + (out[x[k]] ? ' out' : '') }, nm(x[k]), memEl(c, x[k]));
-    const grip = !cvm && isL ? h('span', { class: 'cz-grip', title: '끌어서 경기 순서 바꾸기', onclick: (e) => e.stopPropagation() }, '⠿') : null;
+    const grip = !cvm && isL && !sortOn ? h('span', { class: 'cz-grip', title: '끌어서 경기 순서 바꾸기', onclick: (e) => e.stopPropagation() }, '⠿') : null;
     if (grip) grip.addEventListener('pointerdown', (e) => dragRow(e, x.key));
     return h('div', { class: 'cz-mrow' + (x.res ? ' done' : '') + (cvm ? ' cv' : '') + (grip ? ' dg' : '') + (x.bigm ? ' bigm' : '') + (lv ? ' live' : '') + (ho ? ' hasout' : ''), 'data-key': x.key, onclick: () => open(x) },
-      grip, cvm ? h('span', { class: 'cz-mtop' }, pill, x.bigm ? h('span', { class: 'cz-bigtag' }, '🔥 빅매치') : null)
-        : h('span', { class: 'cz-mmeta' }, pill, x.div ? h('span', { class: 'cz-badge dv-' + x.div }, DIVN[x.div]) : null, x.bigm ? h('span', { class: 'cz-bigtag' }, '🔥 빅매치') : h('span', { class: 'cz-badge' }, `${x.r + 1}R`), c.courts > 1 ? h('span', { class: 'cz-badge' }, `${x.court}경기장`) : null),
+      grip, cvm ? h('span', { class: 'cz-mtop' }, pill, x.bigm ? h('span', { class: 'cz-bigtag' }, '🔥 빅매치') : null, ...(canSched ? [...schedChips(x), schedBtn(x)] : []))
+        : h('span', { class: 'cz-mmeta' }, pill, x.div ? h('span', { class: 'cz-badge dv-' + x.div }, DIVN[x.div]) : null, x.bigm ? h('span', { class: 'cz-bigtag' }, '🔥 빅매치') : h('span', { class: 'cz-badge' }, isL ? `${x.r + 1}R` : x.rn && x.name !== '결승' ? `${x.name} ${x.rn}` : x.name), c.courts > 1 ? h('span', { class: 'cz-badge' }, `${x.court}경기장`) : null, ...(canSched ? [...schedChips(x), schedBtn(x)] : [])),
       side('a'), h('span', { class: 'cz-msc' + (x.res ? '' : ' vs') }, scText(c, x.res)), side('b'));
   };
 
@@ -1189,6 +1261,27 @@ function compView(c, redraw) {
     };
     e.target.addEventListener('pointermove', mv); e.target.addEventListener('pointerup', up); e.target.addEventListener('pointercancel', up);
   };
+  /* 경기 일정 카드: 반대항이면 날짜순(빠른순·늦은순) 정렬 — 앞으로 할 경기가 위, 지난 경기(결과가 있거나 날짜가 지난 경기)는 맨 아래 */
+  const schedCard = () => {
+    let up = [], past = [];
+    if (sortOn) {
+      const today = ymd(new Date()), dir = sortMode === 'desc' ? -1 : 1;
+      const cmp = (p, q) => { const dp = p.date || '', dq = q.date || ''; if (!dp !== !dq) return dp ? -1 : 1; if (dp !== dq) return (dp < dq ? -1 : 1) * dir; const pp = p.period || 0, pq = q.period || 0; if (!pp !== !pq) return pp ? -1 : 1; if (pp !== pq) return (pp - pq) * dir; return p.no - q.no; };
+      const isPast = (x) => !!x.res || (!!x.date && x.date < today);
+      up = shown.filter((x) => !isPast(x)).sort(cmp); past = shown.filter(isPast).sort(cmp);
+    }
+    const view = sortOn ? [...up, ...past] : shown;
+    const useCv = isL && C.cv && c.courts > 1;
+    return h('section', { class: 'card' }, h('div', { class: 'cz-ch' }, h('b', null, '경기 일정'),
+      h('div', { class: 'cz-btns' }, isL ? h('button', { class: 'sm', title: '선택한 두 참가자의 경기를 일정 맨 뒤에 추가해요', onclick: () => addMatchDialog(c, nm, upd) }, '＋ 경기 추가') : null,
+        canSched ? seg(sortMode, [['order', isL ? '대진 순' : '경기 순'], ['asc', '날짜 ↑ 빠른순'], ['desc', '날짜 ↓ 늦은순']], (v) => { C.sort = v; saveView(); redraw(); }) : null,
+        seg(C.pend ? 'p' : 'a', [['a', '모든 경기'], ['p', '예정 경기']], (v) => { C.pend = v === 'p'; saveView(); redraw(); }),
+        isL && c.courts > 1 ? seg(C.cv ? 'c' : 'a', [['a', '한 줄 보기'], ['c', '경기장 보기']], (v) => { C.cv = v === 'c'; saveView(); redraw(); }) : null)),
+      canSched && !list.some(hasSched) ? h('div', { class: 'cz-schtip' }, '경기마다 "📅 일정 등록"을 눌러 날짜·교시·장소를 적어 두면 날짜순으로 볼 수 있어요.') : null,
+      !shown.length ? h('div', { class: 'muted', style: 'padding:16px;text-align:center' }, '남은 경기가 없어요.')
+        : useCv ? h('div', { class: 'cz-courts', style: `--cn:${c.courts}` }, Array.from({ length: c.courts }, (_, i) => h('div', { class: 'cz-court' }, h('b', { class: 'cz-court-h' }, `${i + 1}경기장`), view.filter((x) => x.court === i + 1).map((x) => mrow(x, true)))))
+          : h('div', { class: 'cz-mlist' }, sortOn ? [...up.map((x) => mrow(x, false)), past.length ? h('div', { class: 'cz-pastdiv' }, `지난 경기 ${past.length}개`) : null, ...past.map((x) => mrow(x, false))] : shown.map((x) => mrow(x, false))));
+  };
   let main;
   if (isL) {
     const showFA = c.scoring !== 'wdl';
@@ -1200,13 +1293,7 @@ function compView(c, redraw) {
           h('td', null, r.p), h('td', null, r.w), c.draw ? h('td', null, r.d) : null, h('td', null, r.l), ...(showFA ? [h('td', null, r.f), h('td', null, r.a), h('td', null, (r.diff > 0 ? '+' : '') + r.diff)] : []), h('td', { class: 'pts' }, r.pts))))))]; };
     const rankCard = h('section', { class: 'card' }, ...(c.split ? [...rankTbl('m'), h('div', { style: 'height:16px' }), ...rankTbl('f')] : rankTbl('')),
       h('p', { class: 'muted', style: 'font-size:12px;margin:10px 0 0;line-height:1.6' }, `승점이 같으면 ${c.scoring === 'wdl' ? '승자승 → 승수' : c.tie === 'h2h' ? '승자승 → 득실차 → 다득점' : '득실차 → 다득점 → 승자승'} 순이에요.`, h('br'), '이름을 누르면 오늘 불참이나 빅매치를 정할 수 있어요.'));
-    const sched = h('section', { class: 'card' }, h('div', { class: 'cz-ch' }, h('b', null, '경기 일정'),
-      h('div', { class: 'cz-btns' }, h('button', { class: 'sm', title: '선택한 두 참가자의 경기를 일정 맨 뒤에 추가해요', onclick: () => addMatchDialog(c, nm, upd) }, '＋ 경기 추가'),
-        seg(C.pend ? 'p' : 'a', [['a', '모든 경기'], ['p', '예정 경기']], (v) => { C.pend = v === 'p'; saveView(); redraw(); }),
-        c.courts > 1 ? seg(C.cv ? 'c' : 'a', [['a', '한 줄 보기'], ['c', '경기장 보기']], (v) => { C.cv = v === 'c'; saveView(); redraw(); }) : null)),
-      !shown.length ? h('div', { class: 'muted', style: 'padding:16px;text-align:center' }, '남은 경기가 없어요.')
-        : C.cv && c.courts > 1 ? h('div', { class: 'cz-courts', style: `--cn:${c.courts}` }, Array.from({ length: c.courts }, (_, i) => h('div', { class: 'cz-court' }, h('b', { class: 'cz-court-h' }, `${i + 1}경기장`), shown.filter((x) => x.court === i + 1).map((x) => mrow(x, true)))))
-          : h('div', { class: 'cz-mlist' }, shown.map((x) => mrow(x, false))));
+    const sched = schedCard();
     main = h('div', { class: 'cz-cols' }, rankCard, sched);
   } else {
     const onSwap = (dv) => (a, b) => {
@@ -1218,7 +1305,7 @@ function compView(c, redraw) {
     main = h('div', { class: 'cz-brs' }, brs.map((b, k) => h('section', { class: 'card' },
       h('div', { class: 'cz-ch' }, h('b', null, b.dv ? h('span', { class: 'cz-badge dv-' + b.dv, style: 'margin-right:6px;font-size:15px' }, DIVN[b.dv]) : null, '대진표', b.dv && b.final.w != null ? h('span', { class: 'cz-champtag', style: 'margin-left:8px' }, `우승 · ${nm(b.final.w)}`) : null),
         k === 0 ? h('span', { class: 'muted cz-draghint' }, '첫 경기의 이름(또는 부전승 칸)을 끌어서 다른 자리에 놓으면 서로 바뀌어요 · 휴대폰은 길게 누른 뒤 끌기') : null),
-      hScroll(bracketEl(c, b, nm, open, null, onSwap(b.dv))))));
+      hScroll(bracketEl(c, b, nm, open, null, onSwap(b.dv))))), canSched ? schedCard() : null);
   }
   let top = ent;
   if (!isL) {
@@ -1244,6 +1331,7 @@ function bmBox(c, x, nm, open) {
   const sv = (k) => (!r ? null : c.scoring === 'wdl' ? (r.w === k ? '승' : '') : k === 'a' ? r.sa : r.sb);
   return h('button', { type: 'button', class: 'cz-bm' + (x.bye ? ' bye' : '') + (x.a != null && x.b != null && !x.bye ? ' play' : '') + (r ? ' done' : ''), 'data-key': x.key, onclick: () => open(x) },
     x.no ? h('small', null, (x.rn ? (x.name === '결승' ? '결승' : `${x.name} ${x.rn}경기`) : `${x.no}경기`) + (c.courts > 1 && x.court ? ` · ${x.court}경기장` : '')) : null,
+    c.unit === 'class' && hasSched(x) ? h('small', { class: 'cz-bsch' }, [x.date ? fmtDay(x.date) : '', x.period ? x.period + '교시' : '', x.place || ''].filter(Boolean).join(' · ')) : null,
     line(x.a, r ? r.w === 'a' : x.bye && x.a != null, sv('a'), 0), line(x.b, r ? r.w === 'b' : x.bye && x.b != null, sv('b'), 1));
 }
 /* 대진표: 상자를 놓고 선은 SVG로 이어요 (이긴 쪽 선은 색) */
