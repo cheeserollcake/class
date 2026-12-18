@@ -170,7 +170,7 @@ function cellDialog(date, p, P, redraw) {
   const { box, close } = modal(`${mdw(date)} · ${pName(p)}`, 'sc-cell');
   const mine = items().filter((e) => e.date === date && e.p === p);
   const edits = mine.map((e) => ({ ...e, del: false }));
-  const add = { text: '', notice: false, board: !p, ps: new Set([p]) };   // '일정' 줄은 보드판에 보이기가 기본, 교시 칸은 숨기기가 기본
+  const add = { text: '', ps: new Set([p]) };   // 새 일정: '일정' 줄은 보드판에 보이기, 교시 칸은 숨기기로 시작 (저장 뒤 위 목록에서 바꿀 수 있어요)
   const bdChk = (o, dis) => h('label', { class: 'sc-chk sc-bdchk' + (o.board || o.notice ? ' on' : ''), title: '학급보드판의 "다가오는 일정"에 보이기' },
     h('input', { type: 'checkbox', checked: o.board || o.notice, disabled: dis || o.notice, onchange: (ev) => { o.board = ev.target.checked; draw(); } }), '보드판에 보이기');
   const ntChk = (o, dis) => h('label', { class: 'sc-chk', title: '학급보드판에 날짜 전까지 계속 보이기' }, h('input', { type: 'checkbox', checked: o.notice, disabled: dis, onchange: (ev) => { o.notice = ev.target.checked; if (o.notice) o.board = true; draw(); } }), '📌 공지');
@@ -188,7 +188,6 @@ function cellDialog(date, p, P, redraw) {
       h('div', { class: 'sc-ps' }, h('span', { class: 'muted' }, '넣을 칸'), Array.from({ length: P + 1 }, (_, q) => h('label', { class: 'sc-chk' + (add.ps.has(q) ? ' on' : '') },
         h('input', { type: 'checkbox', checked: add.ps.has(q), onchange: (ev) => { ev.target.checked ? add.ps.add(q) : add.ps.delete(q); draw(); } }), pName(q))),
         ),
-      h('div', { class: 'sc-ps' }, h('span', { class: 'muted' }, '학급보드판'), bdChk(add), ntChk(add)),
       h('div', { class: 'row', style: 'justify-content:flex-end;gap:6px;margin-top:14px' }, h('button', { onclick: close }, '취소'), h('button', { class: 'primary', onclick: ok }, '저장')));
     setTimeout(() => { if (!edits.length) addIn.focus(); }, 0);
   };
@@ -200,7 +199,7 @@ function cellDialog(date, p, P, redraw) {
       if (t !== o.text || e.notice !== o.notice || e.board !== o.board) { put({ ...e, text: t, imp: t === o.text ? e.imp : false }); n++; }   // 내용을 고친 '가져온 일정'은 직접 적은 일정이 됨 (다시 가져와도 지워지지 않게)
     });
     const t = add.text.trim();
-    if (t) { if (!add.ps.size) return toast('넣을 칸(일정·교시)을 하나 이상 골라 주세요', true); add.ps.forEach((q) => { if (!items().some((x) => sigOf(x) === sigOf({ date, p: q, text: t }))) { put({ date, p: q, text: t, notice: add.notice, board: add.board }); n++; } }); }
+    if (t) { if (!add.ps.size) return toast('넣을 칸(일정·교시)을 하나 이상 골라 주세요', true); add.ps.forEach((q) => { if (!items().some((x) => sigOf(x) === sigOf({ date, p: q, text: t }))) { put({ date, p: q, text: t, board: !q }); n++; } }); }
     close(); if (n) { save(); redraw(); toast('일정을 저장했어요'); }
   };
   draw();
