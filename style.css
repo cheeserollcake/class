@@ -1564,3 +1564,14 @@ body.cz-dragging, body.cz-dragging * { cursor: grabbing !important; user-select:
 .sc-radio input { margin-top: 4px; }
 .sc-modal input { margin: 0; }
 .sc-modal .sc-cellin { margin-bottom: 2px; }
+.sc-it.bd { box-shadow: inset 3px 0 0 #16a34a; padding-left: 6px; }
+.sc-it + .sc-it.bd, .sc-it.bd + .sc-it { padding-top: 2px; }
+.sc-legend { display: inline-block; font-weight: 600; color: inherit; padding-right: 2px; }
+.sc-ps .sc-chk.sc-bdchk.on, .sc-erow .sc-bdchk.on { border-color: #16a34a; background: #ecfdf5; color: #166534; }
+.sc-erow .sc-chk { border: 1px solid var(--line); border-radius: 14px; padding: 3px 9px 3px 6px; }
+.sc-bdtg { display: inline-flex; cursor: pointer; padding: 4px; }
+.sc-bdtg input { width: 16px; height: 16px; margin: 0; }
+.sc-tpl { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-top: 12px; padding: 10px 12px; background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; line-height: 1.6; }
+.sc-tpl button { flex: none; }
+.seat-grp { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line, #e5e7eb); border-radius: 10px; }
+.seat-grp input.n { width: 52px; }

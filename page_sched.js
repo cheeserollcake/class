@@ -8,7 +8,7 @@ const APP = window.APP;
 const { h, toast, errMsg } = APP;
 
 const KEY = 'sched:main', MOVED = 'sched-moved';
-const F_IMP = 1, F_NOTICE = 2;   // 가져온 일정 / 보드판 공지(날짜 전까지 계속 보이기)
+const F_IMP = 1, F_NOTICE = 2, F_BOARD = 4;   // 가져온 일정 / 보드판 공지(날짜 전까지 계속 보이기) / 학급보드판에 보이기
 const WD = ['일', '월', '화', '수', '목', '금', '토'];
 const SC = { data: null, loading: null, ym: null, view: 'cal' };
 try { SC.we = localStorage.getItem('sched_we') === '1'; SC.view = localStorage.getItem('sched_view') === 'list' ? 'list' : 'cal'; } catch (e) { /* 기본 */ }
@@ -24,8 +24,13 @@ const uid = () => { let id; do { id = Date.now().toString(36).slice(-5) + (seq++
 const pName = (p) => (p ? `${p}교시` : '일정');
 
 /* ---------- 저장 ---------- */
-// data = { v: 1, ev: { id: [날짜, 교시(0 = 교시 없는 일정), 내용, 표시] } }
-const norm = (o) => { const d = o && typeof o === 'object' ? o : {}; return { v: 1, ev: d.ev && typeof d.ev === 'object' ? d.ev : {} }; };
+// data = { v: 2, ev: { id: [날짜, 교시(0 = 교시 없는 일정), 내용, 표시] } }
+// v1 → v2: 학급보드판에 보일지 고르는 표시(F_BOARD)가 생김. 예전 일정은 직접 적은 것만 보이게, 파일로 가져온 것은 숨김
+const norm = (o) => {
+  const d = o && typeof o === 'object' ? o : {}, ev = d.ev && typeof d.ev === 'object' ? d.ev : {};
+  if ((Number(d.v) || 1) < 2) Object.values(ev).forEach((a) => { if (Array.isArray(a) && !(a[3] & F_IMP)) a[3] = (a[3] | 0) | F_BOARD; });
+  return { v: 2, ev };
+};
 async function load() {
   if (SC.data) return SC.data;
   if (!SC.loading) SC.loading = (async () => {
@@ -41,14 +46,16 @@ async function load() {
           if (!e || !/^\d{4}-\d\d-\d\d$/.test(e.date) || !e.text) return;
           ((e.periods && e.periods.length) ? e.periods : [0]).forEach((p) => {
             const sig = e.date + '|' + p + '|' + e.text; if (seen.has(sig)) return; seen.add(sig);
-            data.ev[uid()] = [e.date, Number(p) || 0, String(e.text).slice(0, 100), e.notice ? F_NOTICE : 0];
+            data.ev[uid()] = [e.date, Number(p) || 0, String(e.text).slice(0, 100), F_BOARD | (e.notice ? F_NOTICE : 0)];
           });
         }));
-        if (Object.keys(data.ev).length) await APP.kvSet(KEY, data);
+        if (Object.keys(data.ev).length) { data.v = 2; await APP.kvSet(KEY, data); }
         await APP.kvSet(MOVED, 1);
       } catch (e) { /* 옮기기는 다음에 다시 */ }
     }
+    const old = data && (Number(data.v) || 1) < 2 && data.ev && Object.keys(data.ev).length;
     SC.data = norm(data);
+    if (old) save();   // 바뀐 모양으로 저장
     return SC.data;
   })().finally(() => { SC.loading = null; });
   return SC.loading;
@@ -63,16 +70,16 @@ function save() {
 async function flush() { if (savePend) { clearTimeout(saveT); await savePend(); } }
 window.addEventListener('pagehide', () => { if (savePend) { clearTimeout(saveT); savePend(); } });
 
-const items = () => Object.entries((SC.data || { ev: {} }).ev).map(([id, a]) => ({ id, date: a[0], p: Number(a[1]) || 0, text: String(a[2] || ''), imp: !!(a[3] & F_IMP), notice: !!(a[3] & F_NOTICE) }));
-const put = (it) => { SC.data.ev[it.id || uid()] = [it.date, it.p || 0, String(it.text).trim().slice(0, 100), (it.imp ? F_IMP : 0) | (it.notice ? F_NOTICE : 0)]; };
+const items = () => Object.entries((SC.data || { ev: {} }).ev).map(([id, a]) => ({ id, date: a[0], p: Number(a[1]) || 0, text: String(a[2] || ''), imp: !!(a[3] & F_IMP), notice: !!(a[3] & F_NOTICE), board: !!(a[3] & (F_BOARD | F_NOTICE)) }));
+const put = (it) => { SC.data.ev[it.id || uid()] = [it.date, it.p || 0, String(it.text).trim().slice(0, 100), (it.imp ? F_IMP : 0) | (it.notice ? F_NOTICE : 0) | (it.board || it.notice ? F_BOARD : 0)]; };
 const sigOf = (x) => `${x.date}|${x.p}|${String(x.text).trim()}`;
 
-/* 학급보드판용: 오늘부터 days일 안의 일정 (+ 공지는 날짜 전까지 항상). 같은 날 같은 내용은 교시를 모아서 한 줄 */
+/* 학급보드판용: '보드판에 보이기'로 고른 일정 중 오늘부터 days일 안의 것 (+ 공지는 날짜 전까지 항상). 같은 날 같은 내용은 교시를 모아서 한 줄 */
 function upcoming(days) {
   if (!SC.data) return [];
   const t = new Date(), today = ymd(t), end = ymd(new Date(t.getFullYear(), t.getMonth(), t.getDate() + (days || 7)));
   const g = new Map();
-  items().filter((e) => e.date >= today && (e.date <= end || e.notice)).forEach((e) => {
+  items().filter((e) => e.board && e.date >= today && (e.date <= end || e.notice)).forEach((e) => {
     const k = e.date + '|' + e.text; const o = g.get(k) || { date: e.date, text: e.text, periods: [], notice: false, day: false };
     if (e.p) o.periods.push(e.p); else o.day = true; o.notice = o.notice || e.notice; g.set(k, o);
   });
@@ -103,6 +110,7 @@ function parsePeriods(v) {
   return ps.length ? ps : [0];
 }
 const cellS = (v) => String(v == null ? '' : v).trim();
+const yes = (v) => /^(o|y|yes|예|네|ㅇ|○|◯|●|v|✓|✔|1|true|표시|보이기)$/i.test(cellS(v));
 /* '목록' 모양: 날짜 · 반 · 교시 · 강좌이름(내용) */
 function parseList(rows) {
   for (let hi = 0; hi < Math.min(10, rows.length); hi++) {
@@ -111,13 +119,15 @@ function parseList(rows) {
     const dc = find(/^(날짜|일자|일시|date)/i); if (dc < 0) continue;
     const pc = find(/교시|시간|period/i, [dc]);
     const cc = find(/^(반|학급|학반|class)$/i, [dc, pc]);
-    let tc = find(/강좌|내용|일정|행사|제목|과목|활동|이름|title|event/i, [dc, pc, cc]);
-    if (tc < 0) tc = hd.findIndex((x, i) => x && ![dc, pc, cc].includes(i));
+    const bc = find(/보드/, [dc, pc, cc]), nc = find(/공지/, [dc, pc, cc, bc]);   // 업로드 양식: 보드판 표시 / 공지
+    let tc = find(/강좌|내용|일정|행사|제목|과목|활동|이름|title|event/i, [dc, pc, cc, bc, nc]);
+    if (tc < 0) tc = hd.findIndex((x, i) => x && ![dc, pc, cc, bc, nc].includes(i));
     if (tc < 0) continue;
     const out = [];
     rows.slice(hi + 1).forEach((r) => {
       const date = parseDate(r[dc]), text = cellS(r[tc]); if (!date || !text) return;
-      parsePeriods(pc >= 0 ? r[pc] : '').forEach((p) => out.push({ date, p, text, cls: cc >= 0 ? cellS(r[cc]) : '' }));
+      const board = bc >= 0 ? yes(r[bc]) : null, notice = nc >= 0 && yes(r[nc]);
+      parsePeriods(pc >= 0 ? r[pc] : '').forEach((p) => out.push({ date, p, text, cls: cc >= 0 ? cellS(r[cc]) : '', board, notice }));
     });
     if (out.length) return out;
   }
@@ -140,7 +150,7 @@ function parseCalendar(rows) {
 }
 function parseBook(sheets) {
   const order = sheets.slice().sort((a, b) => (/목록|list/i.test(b.name) ? 1 : 0) - (/목록|list/i.test(a.name) ? 1 : 0));
-  for (const sh of order) { const r = parseList(sh.rows); if (r.length) return { items: r, from: sh.name || '목록' }; }
+  for (const sh of order) { const r = parseList(sh.rows); if (r.length) return { items: r, from: sh.name || '목록', hasBoard: r.some((x) => x.board != null) }; }
   for (const sh of sheets) { const r = parseCalendar(sh.rows); if (r.length) return { items: r, from: sh.name || '달력' }; }
   return { items: [], from: '' };
 }
@@ -160,11 +170,14 @@ function cellDialog(date, p, P, redraw) {
   const { box, close } = modal(`${mdw(date)} · ${pName(p)}`, 'sc-cell');
   const mine = items().filter((e) => e.date === date && e.p === p);
   const edits = mine.map((e) => ({ ...e, del: false }));
-  const add = { text: '', notice: false, ps: new Set([p]) };
+  const add = { text: '', notice: false, board: !p, ps: new Set([p]) };   // '일정' 줄은 보드판에 보이기가 기본, 교시 칸은 숨기기가 기본
+  const bdChk = (o, dis) => h('label', { class: 'sc-chk sc-bdchk' + (o.board || o.notice ? ' on' : ''), title: '학급보드판의 "다가오는 일정"에 보이기' },
+    h('input', { type: 'checkbox', checked: o.board || o.notice, disabled: dis || o.notice, onchange: (ev) => { o.board = ev.target.checked; draw(); } }), '보드판에 보이기');
+  const ntChk = (o, dis) => h('label', { class: 'sc-chk', title: '학급보드판에 날짜 전까지 계속 보이기' }, h('input', { type: 'checkbox', checked: o.notice, disabled: dis, onchange: (ev) => { o.notice = ev.target.checked; if (o.notice) o.board = true; draw(); } }), '📌 공지');
   const draw = () => {
     const listEl = edits.length ? h('div', { class: 'sc-elist' }, edits.map((e) => h('div', { class: 'sc-erow' + (e.del ? ' del' : '') },
       h('input', { value: e.text, maxlength: 100, disabled: e.del, oninput: (ev) => { e.text = ev.target.value; } }),
-      h('label', { class: 'sc-chk', title: '학급보드판에 날짜 전까지 계속 보이기' }, h('input', { type: 'checkbox', checked: e.notice, disabled: e.del, onchange: (ev) => { e.notice = ev.target.checked; } }), '📌 공지'),
+      bdChk(e, e.del), ntChk(e, e.del),
       e.imp ? h('span', { class: 'sc-imp', title: '파일로 가져온 일정' }, '가져옴') : null,
       h('button', { class: 'sm ghost', 'data-noic': '1', title: e.del ? '지우기 취소' : '지우기', onclick: () => { e.del = !e.del; draw(); } }, e.del ? '되살리기' : '✕')))) : h('div', { class: 'muted', style: 'margin-bottom:6px' }, '이 칸에 등록된 일정이 없어요.');
     const addIn = h('input', { value: add.text, maxlength: 100, placeholder: p ? '예) 영어, 과학실, 강당' : '예) 현장체험학습, 학부모 상담 주간', oninput: (ev) => { add.text = ev.target.value; }, onkeydown: (ev) => { if (ev.key === 'Enter') ok(); } });
@@ -174,7 +187,8 @@ function cellDialog(date, p, P, redraw) {
       addIn,
       h('div', { class: 'sc-ps' }, h('span', { class: 'muted' }, '넣을 칸'), Array.from({ length: P + 1 }, (_, q) => h('label', { class: 'sc-chk' + (add.ps.has(q) ? ' on' : '') },
         h('input', { type: 'checkbox', checked: add.ps.has(q), onchange: (ev) => { ev.target.checked ? add.ps.add(q) : add.ps.delete(q); draw(); } }), pName(q))),
-        h('label', { class: 'sc-chk', title: '학급보드판에 날짜 전까지 계속 보이기' }, h('input', { type: 'checkbox', checked: add.notice, onchange: (ev) => { add.notice = ev.target.checked; } }), '📌 공지')),
+        ),
+      h('div', { class: 'sc-ps' }, h('span', { class: 'muted' }, '학급보드판'), bdChk(add), ntChk(add)),
       h('div', { class: 'row', style: 'justify-content:flex-end;gap:6px;margin-top:14px' }, h('button', { onclick: close }, '취소'), h('button', { class: 'primary', onclick: ok }, '저장')));
     setTimeout(() => { if (!edits.length) addIn.focus(); }, 0);
   };
@@ -183,25 +197,47 @@ function cellDialog(date, p, P, redraw) {
     edits.forEach((e) => {
       const t = e.text.trim(), o = mine.find((x) => x.id === e.id);
       if (e.del || !t) { delete SC.data.ev[e.id]; n++; return; }
-      if (t !== o.text || e.notice !== o.notice) { put({ ...e, text: t, imp: t === o.text ? e.imp : false }); n++; }   // 내용을 고친 '가져온 일정'은 직접 적은 일정이 됨 (다시 가져와도 지워지지 않게)
+      if (t !== o.text || e.notice !== o.notice || e.board !== o.board) { put({ ...e, text: t, imp: t === o.text ? e.imp : false }); n++; }   // 내용을 고친 '가져온 일정'은 직접 적은 일정이 됨 (다시 가져와도 지워지지 않게)
     });
     const t = add.text.trim();
-    if (t) { if (!add.ps.size) return toast('넣을 칸(일정·교시)을 하나 이상 골라 주세요', true); add.ps.forEach((q) => { if (!items().some((x) => sigOf(x) === sigOf({ date, p: q, text: t }))) { put({ date, p: q, text: t, notice: add.notice }); n++; } }); }
+    if (t) { if (!add.ps.size) return toast('넣을 칸(일정·교시)을 하나 이상 골라 주세요', true); add.ps.forEach((q) => { if (!items().some((x) => sigOf(x) === sigOf({ date, p: q, text: t }))) { put({ date, p: q, text: t, notice: add.notice, board: add.board }); n++; } }); }
     close(); if (n) { save(); redraw(); toast('일정을 저장했어요'); }
   };
   draw();
 }
+/* 업로드 양식 (.xlsx): '목록' 시트(날짜 · 교시 · 내용 · 보드판 표시 · 공지) + '작성 방법' 시트 */
+function downloadTemplate() {
+  const wd = []; for (let x = new Date(); wd.length < 4; x.setDate(x.getDate() + 1)) if (x.getDay() % 6) wd.push(ymd(x));   // 예시 날짜: 오늘부터 평일 4일
+  const d = (k) => wd[k];
+  const rows = [['날짜', '교시', '내용', '보드판 표시', '공지'],
+    [d(0), '', '학부모 상담 주간', 'O', 'O'],
+    [d(1), '1교시', '영어', '', ''],
+    [d(1), '3~4교시', '과학실 실험', 'O', ''],
+    [d(2), '5교시, 6교시', '체육 (강당)', '', ''],
+    [d(3), '', '현장체험학습', 'O', '']];
+  const help = [['업로드 양식 작성 방법'], [''],
+    ['날짜', '2027-03-02 / 2027.3.2 / 3월 2일 / 3/2 모두 돼요. (연도를 빼면 3월~다음 해 2월 학년도로 봐요)'],
+    ['교시', '비워 두면 "일정" 줄(교시와 상관없는 일정)에 들어가요. "1교시", "3~4교시", "5교시, 6교시"처럼 여러 교시도 돼요.'],
+    ['내용', '일정 내용 (100자까지)'],
+    ['보드판 표시', 'O를 적으면 학급보드판 "다가오는 일정"에 보여요. 비워 두면 보이지 않아요.'],
+    ['공지', 'O를 적으면 📌 공지가 되어 학급보드판에 그 날짜 전까지 계속 보여요.'], [''],
+    ['※ "목록" 시트의 예시 줄은 지우고 적어 주세요. 첫 줄(제목 줄)은 그대로 두세요.'],
+    ['※ 다 적은 뒤 .xlsx로 저장해서 학급일정 관리 → 파일로 일괄 등록에 올리면 돼요. (구글 스프레드시트: 파일 → 다운로드 → Microsoft Excel)']];
+  APP.xl.saveBlob(APP.xl.buildXlsx([
+    { name: '목록', rows, widths: [14, 14, 30, 12, 8], lists: [{ col: 3, values: ['O'] }, { col: 4, values: ['O'] }] },
+    { name: '작성 방법', rows: help, widths: [14, 90], header: false }]), '학급일정 업로드 양식.xlsx');
+}
 /* 파일로 한꺼번에 등록 */
 function importDialog(redraw) {
   const { box, close } = modal('파일로 일정 한꺼번에 등록', 'sc-imp-dlg');
-  const st = { parsed: null, cls: '', mode: 'replace', name: '' };
+  const st = { parsed: null, cls: '', mode: 'replace', name: '', bd: 'none' };
   const fileIn = h('input', { type: 'file', accept: '.xlsx,.csv,.tsv,.txt', hidden: true, onchange: async (e) => {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
     try {
       const sheets = await APP.xl.readTableSheets(f), r = parseBook(sheets);
       if (!r.items.length) return toast('일정을 찾지 못했어요. "날짜·교시·내용"이 있는 목록이나 달력 모양의 파일인지 확인해 주세요.', true);
       const classes = [...new Set(r.items.map((x) => x.cls).filter(Boolean))];
-      st.parsed = { ...r, classes }; st.cls = classes[0] || ''; st.name = f.name; draw();
+      st.parsed = { ...r, classes }; st.cls = classes[0] || ''; st.name = f.name; st.bd = r.hasBoard ? 'file' : 'none'; draw();
     } catch (x) { toast(x.message && !/^[A-Z]+$/.test(x.message) ? x.message : errMsg(x), true); }
   } });
   const pick = () => fileIn.click();
@@ -209,12 +245,15 @@ function importDialog(redraw) {
   const draw = () => {
     const P = st.parsed;
     const intro = h('div', { class: 'muted', style: 'line-height:1.7' },
-      '다른 사이트에서 내려받은 우리 반 일정 파일(.xlsx)을 올리면 한 번에 등록돼요.', h('br'),
+      '다른 사이트에서 내려받은 우리 반 일정 파일(.xlsx)이나, 아래 "업로드 양식"에 맞춰 적은 파일을 올리면 한 번에 등록돼요.', h('br'),
       '· "목록" 시트(날짜 · 반 · 교시 · 강좌이름)를 먼저 읽고, 없으면 "달력" 시트(월별 · 1~6교시)를 읽어요.', h('br'),
       '· 구글 스프레드시트라면 "파일 → 다운로드 → Microsoft Excel(.xlsx)"로 받아서 올려 주세요. CSV도 돼요.', h('br'),
       '· "1교시, 2교시"처럼 여러 교시인 일정은 교시마다 나눠서 넣어요.');
     if (!P) {
       box.replaceChildren(box.firstChild, intro, fileIn,
+        h('div', { class: 'sc-tpl' },
+          h('div', null, h('b', null, '다른 사이트를 쓰지 않는다면?'), h('br'), h('span', { class: 'muted' }, '업로드 양식을 내려받아 날짜 · 교시 · 내용을 적고 저장한 뒤 그대로 올리면 돼요. 구글 스프레드시트에 올려서 적어도 돼요.')),
+          h('button', { class: 'sm', 'data-noic': '1', onclick: downloadTemplate }, '⬇ 업로드 양식 내려받기')),
         h('div', { class: 'row', style: 'justify-content:flex-end;gap:6px;margin-top:14px' }, h('button', { onclick: close }, '취소'), h('button', { class: 'primary', onclick: pick }, '파일 고르기')));
       return;
     }
@@ -229,19 +268,27 @@ function importDialog(redraw) {
         h('div', null, h('b', null, st.name), h('span', { class: 'muted' }, ` · "${P.from}" 시트에서 읽음`)),
         P.classes.length > 1 ? h('div', { class: 'row', style: 'gap:6px;margin-top:6px' }, h('span', null, '반'), h('select', { onchange: (e) => { st.cls = e.target.value; draw(); } }, P.classes.map((c) => h('option', { value: c, selected: c === st.cls }, c)))) : P.classes.length ? h('div', { class: 'muted' }, '반: ' + P.classes[0]) : null,
         h('div', { style: 'margin-top:6px' }, `기간 ${mdw(from)} ~ ${mdw(to)} · 칸으로 나눈 일정 ${list.length}개`)),
-      h('div', { class: 'sc-prev' }, list.slice(0, 8).map((x) => h('div', null, `${mdw(x.date)} · ${pName(x.p)} · ${x.text}`)), list.length > 8 ? h('div', { class: 'muted' }, `… 외 ${list.length - 8}개`) : null),
+      h('div', { class: 'sc-prev' }, list.slice(0, 8).map((x) => h('div', null, `${mdw(x.date)} · ${pName(x.p)} · ${x.text}${x.notice ? ' · 📌공지' : x.board ? ' · 보드판' : ''}`)), list.length > 8 ? h('div', { class: 'muted' }, `… 외 ${list.length - 8}개`) : null),
       h('div', { class: 'opt-title' }, '등록 방법'),
       h('label', { class: 'sc-radio' }, h('input', { type: 'radio', name: 'scm', checked: st.mode === 'replace', onchange: () => { st.mode = 'replace'; draw(); } }),
         h('span', null, h('b', null, '새로 받은 파일로 바꾸기 (추천)'), h('br'), h('small', { class: 'muted' }, `이 기간에 예전에 파일로 가져온 일정 ${oldImp.length}개를 지우고 새로 넣어요. 직접 적은 일정은 그대로예요. → ${repAdd}개 등록`))),
       h('label', { class: 'sc-radio' }, h('input', { type: 'radio', name: 'scm', checked: st.mode === 'add', onchange: () => { st.mode = 'add'; draw(); } }),
         h('span', null, h('b', null, '있는 일정에 더하기'), h('br'), h('small', { class: 'muted' }, `이미 똑같은 일정(날짜·교시·내용)이 있으면 건너뛰어요. → ${newCnt}개 등록`))),
+      h('div', { class: 'opt-title' }, '학급보드판에 보이기'),
+      h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;justify-content:flex-start' },
+        h('select', { onchange: (e) => { st.bd = e.target.value; } }, [
+          ...(P.hasBoard ? [['file', '파일의 "보드판 표시" 칸대로']] : []),
+          ['none', '보이지 않기 (나중에 골라서 켜기)'], ['day', '"일정" 줄(교시 없는 일정)만 보이기'], ['all', '모두 보이기']].map(([v, n]) => h('option', { value: v, selected: st.bd === v }, n))),
+        h('small', { class: 'muted' }, '가져온 뒤에도 일정마다 "보드판에 보이기"를 켜고 끌 수 있어요.')),
       fileIn,
       h('div', { class: 'row', style: 'justify-content:space-between;gap:6px;margin-top:14px' }, h('button', { class: 'ghost', onclick: pick }, '다른 파일 고르기'),
         h('div', { class: 'row', style: 'gap:6px' }, h('button', { onclick: close }, '취소'), h('button', { class: 'primary', onclick: () => {
           let removed = 0, added = 0;
-          if (st.mode === 'replace') oldImp.forEach((e) => { delete SC.data.ev[e.id]; removed++; });
+          const kept = new Map();   // 바꾸기: 예전에 가져온 일정에서 직접 켠 "보드판에 보이기"·공지는 같은 일정이면 그대로
+          if (st.mode === 'replace') oldImp.forEach((e) => { kept.set(sigOf(e), e); delete SC.data.ev[e.id]; removed++; });
           const now = new Set(items().map(sigOf));
-          list.forEach((x) => { const k = sigOf(x); if (now.has(k)) return; now.add(k); put({ date: x.date, p: x.p, text: x.text, imp: true }); added++; });
+          const bdOf = (x) => (st.bd === 'file' ? !!x.board : st.bd === 'all' ? true : st.bd === 'day' ? !x.p : false);
+          list.forEach((x) => { const k = sigOf(x); if (now.has(k)) return; now.add(k); const o = kept.get(k); put({ date: x.date, p: x.p, text: x.text, imp: true, board: bdOf(x) || !!(o && o.board), notice: !!x.notice || !!(o && o.notice) }); added++; });
           save(); close();
           const d = dOf(from); SC.ym = [d.getFullYear(), d.getMonth()];
           const t = new Date(); if (ymd(t) >= from && ymd(t) <= to) SC.ym = [t.getFullYear(), t.getMonth()];
@@ -297,9 +344,10 @@ function view(redraw) {
     const rows = inMonth.slice().sort((a, b) => a.date.localeCompare(b.date) || a.p - b.p || a.text.localeCompare(b.text));
     let last = '';
     return h('div', null, bar, h('div', { class: 'card' }, rows.length ? h('table', { class: 'sc-list' },
-      h('thead', null, h('tr', null, h('th', null, '날짜'), h('th', null, '교시'), h('th', { class: 'l' }, '내용'), h('th', null, ''))),
+      h('thead', null, h('tr', null, h('th', null, '날짜'), h('th', null, '교시'), h('th', { class: 'l' }, '내용'), h('th', { title: '학급보드판 "다가오는 일정"에 보이기' }, '보드판'), h('th', null, ''))),
       h('tbody', null, rows.map((e) => { const first = e.date !== last; last = e.date; return h('tr', { class: (first ? 'first' : '') + (e.date < today ? ' past' : '') + (e.date === today ? ' today' : '') },
         h('td', null, first ? mdw(e.date) : ''), h('td', null, pName(e.p)), h('td', { class: 'l' }, (e.notice ? '📌 ' : '') + e.text, e.imp ? h('span', { class: 'sc-imp' }, '가져옴') : null),
+        h('td', null, h('label', { class: 'sc-bdtg', title: e.notice ? '📌 공지는 항상 보여요' : '학급보드판에 보이기' }, h('input', { type: 'checkbox', checked: e.board, disabled: e.notice, onchange: (ev) => { put({ ...e, board: ev.target.checked }); save(); redraw(); } }))),
         h('td', null, h('button', { class: 'sm ghost has-ic ic-only', 'data-noic': '1', title: '고치기', onclick: () => cellDialog(e.date, e.p, P, redraw) }, APP.icon('pencil'), '고치기'),
           h('button', { class: 'sm ghost', 'data-noic': '1', title: '지우기', onclick: () => { delete SC.data.ev[e.id]; save(); redraw(); } }, '✕'))); })))
       : h('div', { class: 'muted', style: 'padding:20px;text-align:center' }, '이 달에 등록된 일정이 없어요. 달력에서 칸을 누르거나 "파일로 일괄 등록"을 눌러 주세요.')));
@@ -314,7 +362,7 @@ function view(redraw) {
   const cell = (d, p) => {
     const ds = ymd(d), list = byCell.get(ds + '|' + p) || [], out = d.getMonth() !== M;
     return h('td', { class: 'sc-c' + (out ? ' out' : '') + (ds === today ? ' today' : '') + (list.length ? ' has' : ''), title: `${mdw(ds)} ${pName(p)} — 눌러서 일정 적기`, onclick: () => cellDialog(ds, p, P, redraw) },
-      list.map((e) => h('div', { class: 'sc-it' + (e.imp ? ' imp' : '') + (e.notice ? ' notice' : '') }, (e.notice ? '📌 ' : '') + e.text)));
+      list.map((e) => h('div', { class: 'sc-it' + (e.imp ? ' imp' : '') + (e.notice ? ' notice' : '') + (e.board ? ' bd' : ''), title: e.board ? '학급보드판에 보이는 일정' : '' }, (e.notice ? '📌 ' : '') + e.text)));
   };
   const table = h('table', { class: 'sc-cal' + (SC.we ? ' we' : '') },
     h('colgroup', null, h('col', { class: 'sc-colh' }), Array.from({ length: nDays }, () => h('col'))),
@@ -324,6 +372,6 @@ function view(redraw) {
       h('tr', { class: 'sc-pr sc-day' }, h('th', null, '일정'), days.map((d) => cell(d, 0))),
       Array.from({ length: P }, (_, k) => h('tr', { class: 'sc-pr' + (k % 2 ? '' : ' alt') }, h('th', null, `${k + 1}교시`), days.map((d) => cell(d, k + 1)))))));
   return h('div', null, bar, h('div', { class: 'card sc-calcard' }, h('div', { class: 'sc-scroll' }, table),
-    h('div', { class: 'muted sc-help' }, '칸을 누르면 일정을 적거나 고칠 수 있어요. "일정" 줄에는 교시와 상관없는 학급 일정을 적어요. 📌 공지로 표시한 일정은 학급보드판에 날짜 전까지 계속 보여요.')));
+    h('div', { class: 'muted sc-help' }, '칸을 누르면 일정을 적거나 고칠 수 있어요. "일정" 줄에는 교시와 상관없는 학급 일정을 적어요. ', h('span', { class: 'sc-it bd sc-legend' }, '왼쪽에 초록 줄'), ' 이 있는 일정만 학급보드판 "다가오는 일정"에 보여요 (칸을 눌러 "보드판에 보이기"를 켜고 꺼요). 📌 공지는 날짜 전까지 계속 보여요.')));
 }
 })();

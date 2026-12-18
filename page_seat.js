@@ -178,7 +178,7 @@ APP.pages.seat = () => {
 };
 
 function ruleText(c) {
-  const g = c.gw === 1 && c.gh === 1 ? '개별' : c.gw === 2 && c.gh === 1 ? '짝' : `${c.gw}×${c.gh} 묶음`;
+  const g = c.gw === 1 && c.gh === 1 ? '혼자 앉기' : c.gw === 2 && c.gh === 1 ? '2명 짝' : c.gw === 2 && c.gh === 2 ? '4명 모둠' : c.gw === 3 && c.gh === 2 ? '6명 모둠' : `${c.gw}×${c.gh} 묶음`;
   const m = { mixed: '짝은 남녀로', same: '짝은 동성으로', random: '짝 성별 무관' }[c.mode] || '짝은 남녀로';
   const tm = (c.teams || []).length ? `모둠 ${c.teams.length}개${c.teamBalance ? '(남녀 비율 맞춤)' : ''} · ` : '';
   return `${c.cols}×${c.rows} · ${g} · ${m} · ${tm} 고정 ${c.fixed.length} · 기피 ${c.avoid.length} · 반복 방지 ${c.noRepeat}회`;

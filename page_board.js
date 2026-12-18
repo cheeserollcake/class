@@ -107,7 +107,7 @@ function upcoming() {
   if (!APP.sched) return [];
   if (!APP.sched.loaded()) { APP.sched.load().then(() => render()).catch(() => {}); return []; }
   const c = B.data.cfg || {}, days = [0, 2, 6, 13].includes(c.evDays) ? c.evDays : 6;
-  return APP.sched.upcoming(days).filter((e) => c.evPeriods !== false || !e.periods.length || e.day || e.notice);
+  return APP.sched.upcoming(days);   // '보드판에 보이기'로 고른 일정만
 }
 
 /* ---------- 글상자 HTML 정리 (허용: b, strong, span[style], br, div) ---------- */
@@ -873,9 +873,8 @@ function settings(startTab) {
       c.showSubmit ? h('div', { class: 'bd-sublist' }, boards.length ? boards.map((b) => h('label', { class: 'opt sm' }, h('input', { type: 'checkbox', checked: c.submitIds.includes(b.id), onchange: (e) => { c.submitIds = e.target.checked ? [...c.submitIds, b.id] : c.submitIds.filter((x) => x !== b.id); } }), h('span', null, b.title || '제목 없는 제출판'))) : h('div', { class: 'muted' }, '제출판이 없어요.')) : '',
       h('label', { class: 'opt' }, h('input', { type: 'checkbox', checked: c.showEvents, onchange: (e) => { c.showEvents = e.target.checked; draw(); } }), h('span', null, '다가오는 일정 (📌공지는 날짜 전까지 항상)')),
       c.showEvents ? h('div', { class: 'row', style: 'gap:8px;margin:4px 0 0 24px;justify-content:flex-start;flex-wrap:wrap' }, h('span', { class: 'muted' }, '기간'),
-        h('select', { onchange: (e) => { c.evDays = Number(e.target.value); } }, [[0, '오늘만'], [2, '3일'], [6, '1주일'], [13, '2주일']].map(([v, n]) => h('option', { value: v, selected: (c.evDays == null ? 6 : c.evDays) === v }, n))),
-        h('label', { class: 'opt sm', style: 'margin:0' }, h('input', { type: 'checkbox', checked: c.evPeriods !== false, onchange: (e) => { c.evPeriods = e.target.checked; } }), h('span', null, '교시별 일정도 보이기 (끄면 "일정" 줄의 일정만)'))) : '',
-      h('div', { class: 'muted', style: 'font-size:12px;margin:2px 0 0 24px;line-height:1.6' }, '일정은 왼쪽 메뉴 "학급일정 관리"에서 적어요. 모든 보드에 같은 일정이 나와요. ',
+        h('select', { onchange: (e) => { c.evDays = Number(e.target.value); } }, [[0, '오늘만'], [2, '3일'], [6, '1주일'], [13, '2주일']].map(([v, n]) => h('option', { value: v, selected: (c.evDays == null ? 6 : c.evDays) === v }, n)))) : '',
+      h('div', { class: 'muted', style: 'font-size:12px;margin:2px 0 0 24px;line-height:1.6' }, '일정은 왼쪽 메뉴 "학급일정 관리"에서 적고, 일정마다 "보드판에 보이기"를 켠 것만 여기에 나와요. 모든 보드에 같은 일정이 나와요. ',
         h('button', { class: 'sm ghost', 'data-noic': '1', onclick: () => { ov.remove(); APP.go('sched'); } }, '학급일정 관리로 가기')));
   };
   draw();

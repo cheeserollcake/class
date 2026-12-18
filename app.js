@@ -843,7 +843,11 @@ function seatEditor() {
     d.sg = d.cells.map((on, i) => {
       if (!on) return '';
       const r = Math.floor(i / d.cols), c = i % d.cols;
-      const k = kind === 'mixed' ? (c + r) % 2 : (Math.floor(c / Math.max(1, d.gw)) + Math.floor(r / Math.max(1, d.gh))) % 2;
+      // 동성: 짝(묶음 안에서 옆으로 붙은 자리)은 같은 성별, 이웃한 짝·다음 줄은 번갈아
+      const k = kind === 'mixed' ? (c + r) % 2
+        : d.gw >= 2 ? (Math.floor(c / d.gw) + r) % 2
+        : d.gh >= 2 ? (c + Math.floor(r / d.gh)) % 2
+        : r % 2;   // 혼자 앉기: 같은 줄(가로)끼리 같은 성별
       return k ? 'f' : 'm';
     });
     rerender();
@@ -896,7 +900,8 @@ function seatEditor() {
       const fx = d.fixed.find((f) => f.idx === i);
       const ti = teamOf.get(i), tsel = ui.teamSel.includes(i);
       const sg = on ? sgOf(i) : '';
-      return h('div', { class: `seat ${on ? 'on ' + (gi ? 'gb' : 'ga') : 'off'}${sg ? ' sg-' + sg : ''}${ui.sel === i || tsel ? ' sel' : ''}${ui.pick != null && on ? ' pickable' : ''}`, style: on && ti != null ? `background:${TEAM_COLORS[ti % TEAM_COLORS.length]}` : null, onclick: () => onCell(i) },
+      const gap = (c && c % d.gw === 0 ? 'margin-left:10px;' : '') + (r && r % d.gh === 0 ? 'margin-top:10px;' : '');   // 묶음(붙여 놓은 책상) 사이를 벌려서 보여 줘요
+      return h('div', { class: `seat ${on ? 'on ' + (gi ? 'gb' : 'ga') : 'off'}${sg ? ' sg-' + sg : ''}${ui.sel === i || tsel ? ' sel' : ''}${ui.pick != null && on ? ' pickable' : ''}`, style: gap + (on && ti != null ? `background:${TEAM_COLORS[ti % TEAM_COLORS.length]}` : ''), onclick: () => onCell(i) },
         on ? [fx ? h('span', { class: 'fixed-mark' }, h('small', null, '고정'), stuName(fx.num)) : h('span', { class: 'snum' }, String(i + 1)), sg ? h('span', { class: 'sg-tag ' + sg }, sg === 'm' ? '남' : '여') : null, ti != null ? h('span', { class: 'tname' }, d.teams[ti].name) : null] : '사용 안 함');
     }));
 
@@ -905,7 +910,7 @@ function seatEditor() {
   const rowsIn = sizeIn(d.rows, () => resize(d.cols, Number(rowsIn.value)));
   const gwIn = sizeIn(d.gw, () => { d.gw = Math.max(1, Math.min(12, Number(gwIn.value) | 0)); rerender(); });
   const ghIn = sizeIn(d.gh, () => { d.gh = Math.max(1, Math.min(12, Number(ghIn.value) | 0)); rerender(); });
-  const preset = (name, w, hh) => h('button', { class: 'sm ghost', onclick: () => { d.gw = w; d.gh = hh; rerender(); } }, name);
+  const preset = (name, w, hh, tip) => h('button', { class: 'sm ' + (d.gw === w && d.gh === hh ? 'primary' : 'ghost'), 'data-noic': '1', title: tip, onclick: () => { d.gw = w; d.gh = hh; rerender(); } }, name);
 
   const stuOpts = () => S.roster.slice().sort(byNum).map((s) => h('option', { value: s.num }, `${s.num}번 ${s.name}`));
   const fixSel = h('select', null, stuOpts());
@@ -963,12 +968,15 @@ function seatEditor() {
     ui.pick != null ? h('div', { class: 'banner' }, `${stuName(ui.pick)} 학생의 고정 자리를 그림에서 눌러 주세요. `, h('button', { class: 'sm', onclick: () => { ui.pick = null; rerender(); } }, '취소')) : null,
     h('div', { class: 'board-front' }, '칠 판'),
     h('div', { class: 'col-labels', style: `grid-template-columns:repeat(${d.cols},1fr)` },
-      Array.from({ length: d.cols }, (_, c) => h('input', { class: 'col-label', value: (d.colNames && d.colNames[c]) || String(c + 1), placeholder: String(c + 1), title: '줄 이름 (바꿀 수 있어요)', maxlength: 8,
+      Array.from({ length: d.cols }, (_, c) => h('input', { class: 'col-label', style: c && c % d.gw === 0 ? 'margin-left:10px' : null, value: (d.colNames && d.colNames[c]) || String(c + 1), placeholder: String(c + 1), title: '줄 이름 (바꿀 수 있어요)', maxlength: 8,
         oninput: (e) => { d.colNames = d.colNames || []; d.colNames[c] = e.target.value.trim() === String(c + 1) ? '' : e.target.value; } }))),
     grid,
-    h('div', { class: 'row', style: 'margin-top:12px' },
-      h('span', { class: 'muted' }, '짝·모둠 묶음'), gwIn, h('span', null, '칸 ×'), ghIn, h('span', null, '칸'),
-      preset('개별', 1, 1), preset('짝', 2, 1), preset('4인 모둠', 2, 2), preset('6인 모둠', 3, 2)),
+    h('div', { class: 'seat-grp' },
+      h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' },
+        h('b', null, '책상 붙이는 방법'),
+        preset('혼자 앉기', 1, 1, '책상을 하나씩 떨어뜨려 앉아요 (짝 없음)'), preset('2명 짝', 2, 1, '옆으로 2자리씩 붙여 앉아요'), preset('4명 모둠', 2, 2, '가로 2 × 세로 2 = 4자리씩 붙여 앉아요'), preset('6명 모둠', 3, 2, '가로 3 × 세로 2 = 6자리씩 붙여 앉아요'),
+        h('span', { class: 'muted', style: 'margin-left:6px' }, '직접 정하기: 가로'), gwIn, h('span', { class: 'muted' }, '자리 × 세로'), ghIn, h('span', { class: 'muted' }, '자리')),
+      h('div', { class: 'muted', style: 'margin-top:6px;line-height:1.6' }, '위 배치표에서 사이가 벌어지지 않고 붙어 있는 자리끼리 한 묶음(붙여 놓은 책상)이에요. 묶음 안에서 옆으로 나란히 앉은 두 사람을 "짝"으로 보고, "짝은 남녀로 / 동성으로" 규칙과 "같은 짝·모둠 반복 방지"를 이 묶음으로 따져요.')),
     h('div', { class: 'banner', style: 'margin-top:12px;line-height:1.7' }, '※ 팀 뽑기 기피 설정은 뽑기 → 팀 구성 → 설정 → "팀 구성 조건" 제목줄을 누르세요.', h('br'), '기피 설정을 ON으로 할 경우, 제목이 "팀\u00a0\u00a0구성\u00a0\u00a0조건"(띄어쓰기 +1)으로 변경되어 구분할 수 있습니다.'));
 
   const right = h('div', null,
