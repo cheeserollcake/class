@@ -893,14 +893,21 @@ function seatEditor() {
     d.cells = nc; d.cols = cols; d.rows = rows; ui.sel = null; rerender();
   };
 
-  const grid = h('div', { class: 'seat-grid', style: `grid-template-columns:repeat(${d.cols},1fr)` },
+  /* 묶음 사이에는 빈 줄(트랙)을 넣어 띄워요: 자리 크기는 늘 같고, 묶음 안은 6px · 묶음 사이는 더 넓게 똑같이 */
+  const GAP = 14, gw = Math.max(1, d.gw), gh = Math.max(1, d.gh);
+  const trackTpl = (n, g, unit) => Array.from({ length: n }, (_, k) => (k && k % g === 0 ? `${GAP}px ` : '') + unit).join(' ');
+  // 자리 너비는 '묶음 간격이 가장 많을 때(혼자 앉기)'에 맞춰 고정 → 묶음을 바꿔도 자리 크기는 그대로, 위치만 살짝 움직여요
+  const seatW = `calc((100% - ${(d.cols - 1) * (12 + GAP)}px) / ${d.cols})`;
+  const colTpl = trackTpl(d.cols, gw, seatW), rowTpl = trackTpl(d.rows, gh, 'auto');
+  const colAt = (c) => c + Math.floor(c / gw) + 1, rowAt = (r) => r + Math.floor(r / gh) + 1;
+  const grid = h('div', { class: 'seat-grid', style: `grid-template-columns:${colTpl};grid-template-rows:${rowTpl};justify-content:center` },
     d.cells.map((on, i) => {
       const r = Math.floor(i / d.cols), c = i % d.cols;
       const gi = (Math.floor(c / d.gw) + Math.floor(r / d.gh)) % 2;
       const fx = d.fixed.find((f) => f.idx === i);
       const ti = teamOf.get(i), tsel = ui.teamSel.includes(i);
       const sg = on ? sgOf(i) : '';
-      const gap = (c && c % d.gw === 0 ? 'margin-left:10px;' : '') + (r && r % d.gh === 0 ? 'margin-top:10px;' : '');   // 묶음(붙여 놓은 책상) 사이를 벌려서 보여 줘요
+      const gap = `grid-column:${colAt(c)};grid-row:${rowAt(r)};`;
       return h('div', { class: `seat ${on ? 'on ' + (gi ? 'gb' : 'ga') : 'off'}${sg ? ' sg-' + sg : ''}${ui.sel === i || tsel ? ' sel' : ''}${ui.pick != null && on ? ' pickable' : ''}`, style: gap + (on && ti != null ? `background:${TEAM_COLORS[ti % TEAM_COLORS.length]}` : ''), onclick: () => onCell(i) },
         on ? [fx ? h('span', { class: 'fixed-mark' }, h('small', null, '고정'), stuName(fx.num)) : h('span', { class: 'snum' }, String(i + 1)), sg ? h('span', { class: 'sg-tag ' + sg }, sg === 'm' ? '남' : '여') : null, ti != null ? h('span', { class: 'tname' }, d.teams[ti].name) : null] : '사용 안 함');
     }));
@@ -967,8 +974,8 @@ function seatEditor() {
       h('button', { class: 'sm ghost', onclick: () => { ui.teamSel = []; rerender(); } }, '선택 해제'))) : null,
     ui.pick != null ? h('div', { class: 'banner' }, `${stuName(ui.pick)} 학생의 고정 자리를 그림에서 눌러 주세요. `, h('button', { class: 'sm', onclick: () => { ui.pick = null; rerender(); } }, '취소')) : null,
     h('div', { class: 'board-front' }, '칠 판'),
-    h('div', { class: 'col-labels', style: `grid-template-columns:repeat(${d.cols},1fr)` },
-      Array.from({ length: d.cols }, (_, c) => h('input', { class: 'col-label', style: c && c % d.gw === 0 ? 'margin-left:10px' : null, value: (d.colNames && d.colNames[c]) || String(c + 1), placeholder: String(c + 1), title: '줄 이름 (바꿀 수 있어요)', maxlength: 8,
+    h('div', { class: 'col-labels', style: `grid-template-columns:${colTpl};justify-content:center` },
+      Array.from({ length: d.cols }, (_, c) => h('input', { class: 'col-label', style: `grid-column:${colAt(c)}`, value: (d.colNames && d.colNames[c]) || String(c + 1), placeholder: String(c + 1), title: '줄 이름 (바꿀 수 있어요)', maxlength: 8,
         oninput: (e) => { d.colNames = d.colNames || []; d.colNames[c] = e.target.value.trim() === String(c + 1) ? '' : e.target.value; } }))),
     grid,
     h('div', { class: 'seat-grp' },
