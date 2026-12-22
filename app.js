@@ -84,12 +84,13 @@ const CLEAR_ITEMS = [
   ['survey', '학생 관리 - 교우관계 조사 입력', '모든 회차의 교우관계 조사 결과'],
   ['perf', '성적 관리 - 수행평가 관리', '1·2학기 과목·평가기준과 입력한 점수'],
   ['evals', '성적 관리 - 기타 평가 관리', '만든 평가와 입력한 점수·응답'],
+  ['sched', '학급일정 관리', '달력에 적은 일정과 파일로 가져온 일정 전체 (학급보드판의 다가오는 일정도 함께 비어요)'],
   ['seat', '자리 관리 - 저장된 자리', '저장해 둔 자리 배치 전체'],
   ['role', '역할 관리 - 저장된 역할', '저장한 역할표 전체'],
   ['roleForm', '역할 관리 - 역할 양식', '올려 둔 양식(PDF·사진) 파일과 칸 설정'],
+  ['contest', '대회 관리', '만든 대회(대진표·경기 일정·결과) 전체'],
   ['manito', '뽑기 - 마니또 내역', '저장한 마니또 기록 전체'],
-  ['links', '바로가기', '저장한 바로가기 카드·섹션 전체'],
-  ['sched', '학급일정 관리', '달력에 적은 일정과 파일로 가져온 일정 전체 (학급보드판의 다가오는 일정도 함께 비어요)']
+  ['links', '바로가기', '저장한 바로가기 카드·섹션 전체']
 ];
 function clearPlan(t) {
   const prefixes = [];
@@ -101,6 +102,7 @@ function clearPlan(t) {
   if (t.has('roleForm')) prefixes.push('role:form:');
   if (t.has('manito')) prefixes.push('draw:manito');
   if (t.has('links')) prefixes.push('links:');
+  if (t.has('contest')) prefixes.push('contest:');
   if (t.has('sched')) prefixes.push('sched:');
   return { prefixes, files: t.has('roleForm'), gradeCfg: t.has('perf') || t.has('evals') ? { perf: t.has('perf'), evals: t.has('evals') } : null };
 }
@@ -547,6 +549,7 @@ async function collectBackup(sel) {
       out.push({ name: '마니또 내역', rows });
     }
   }
+  if (sel.has('contest') && APP.contestBackup) out.push(...await APP.contestBackup());
   if (sel.has('links')) {
     const L = (await kv1('links:main')) || { items: [] }, rows = [['구분', '섹션', '제목', '링크', '비고']]; let sec = '';
     (L.items || []).forEach((x) => { if (x.type === 'section') sec = x.title; else rows.push(['바로가기', sec, x.title, x.url, x.note || '']); });
@@ -555,7 +558,7 @@ async function collectBackup(sel) {
   if (sel.has('sched')) {
     const d = await kv1('sched:main'), WDS = '일월화수목금토';
     const ev = Object.values((d && d.ev) || {}).filter((a) => Array.isArray(a) && a[0]).sort((a, b) => String(a[0]).localeCompare(String(b[0])) || (a[1] || 0) - (b[1] || 0));
-    out.push({ name: '학급일정', rows: [['날짜', '요일', '교시', '내용', '구분'], ...ev.map((a) => { const [y, m, dd] = String(a[0]).split('-').map(Number); return [a[0], WDS[new Date(y, m - 1, dd).getDay()] || '', a[1] ? a[1] + '교시' : '일정', a[2], [(a[3] & 1) ? '가져옴' : '직접', (a[3] & 2) ? '공지' : ''].filter(Boolean).join(' · ')]; })] });
+    out.push({ name: '학급일정', rows: [['날짜', '요일', '교시', '내용', '구분'], ...ev.map((a) => { const [y, m, dd] = String(a[0]).split('-').map(Number); return [a[0], WDS[new Date(y, m - 1, dd).getDay()] || '', a[1] ? a[1] + '교시' : '일정', a[2], [(a[3] & 1) ? '가져옴' : '직접', (a[3] & 2) ? '공지' : (a[3] & 4) ? '보드판' : ''].filter(Boolean).join(' · ')]; })] });
   }
   return out.filter((x) => x.rows.length > 1);
 }

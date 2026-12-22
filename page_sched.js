@@ -165,41 +165,67 @@ function modal(title, cls) {
   document.addEventListener('keydown', esc); document.body.append(ov);
   return { box, close };
 }
-/* 칸 하나(날짜·교시) 고치기: 있는 일정 고치기·지우기 + 새 일정 (여러 교시에 한꺼번에) */
+/* 칸 하나를 눌렀을 때: 그 칸의 일정을 '같은 날 같은 내용'끼리 묶어서 한꺼번에 고치기
+   (예: 1·2교시에 함께 넣은 "강당"은 1교시를 눌러도 1·2교시가 같이 체크된 채로 나와요 — 날짜·교시·내용·보드판·공지를 바꿀 수 있어요) */
 function cellDialog(date, p, P, redraw) {
   const { box, close } = modal(`${mdw(date)} · ${pName(p)}`, 'sc-cell');
-  const mine = items().filter((e) => e.date === date && e.p === p);
-  const edits = mine.map((e) => ({ ...e, del: false }));
-  const add = { text: '', ps: new Set([p]) };   // 새 일정: '일정' 줄은 보드판에 보이기, 교시 칸은 숨기기로 시작 (저장 뒤 위 목록에서 바꿀 수 있어요)
-  const bdChk = (o, dis) => h('label', { class: 'sc-chk sc-bdchk' + (o.board || o.notice ? ' on' : ''), title: '학급보드판의 "다가오는 일정"에 보이기' },
-    h('input', { type: 'checkbox', checked: o.board || o.notice, disabled: dis || o.notice, onchange: (ev) => { o.board = ev.target.checked; draw(); } }), '보드판에 보이기');
-  const ntChk = (o, dis) => h('label', { class: 'sc-chk', title: '학급보드판에 날짜 전까지 계속 보이기' }, h('input', { type: 'checkbox', checked: o.notice, disabled: dis, onchange: (ev) => { o.notice = ev.target.checked; if (o.notice) o.board = true; draw(); } }), '📌 공지');
+  const all = items();
+  const groups = [...new Set(all.filter((e) => e.date === date && e.p === p).map((e) => e.text))].map((text) => {
+    const mem = all.filter((e) => e.date === date && e.text === text);
+    return { mem, text, date, ps: new Set(mem.map((e) => e.p)), board: mem.some((e) => e.board), notice: mem.some((e) => e.notice), imp: mem.every((e) => e.imp), del: false };
+  });
+  const psKey = (g) => [...g.ps].sort((a, b) => a - b).join();
+  groups.forEach((g) => { g.o = { text: g.text, date: g.date, ps: psKey(g), board: g.board, notice: g.notice }; });
+  const add = { text: '', date, ps: new Set([p]), board: !p, notice: false, touchedBd: false };
+  const maxP = (g) => Math.max(P, ...g.ps);
+  const chips = (g, onch) => h('div', { class: 'sc-ps' }, h('span', { class: 'muted sc-lab' }, '교시'), Array.from({ length: maxP(g) + 1 }, (_, q) => h('label', { class: 'sc-chk' + (g.ps.has(q) ? ' on' : '') },
+    h('input', { type: 'checkbox', checked: g.ps.has(q), disabled: g.del, onchange: (ev) => { if (ev.target.checked) g.ps.add(q); else g.ps.delete(q); if (onch) onch(); draw(); } }), pName(q))));
+  const flags = (g) => [
+    h('label', { class: 'sc-chk sc-bdchk' + (g.board || g.notice ? ' on' : ''), title: '학급보드판의 "다가오는 일정"에 보이기' },
+      h('input', { type: 'checkbox', checked: g.board || g.notice, disabled: g.del || g.notice, onchange: (ev) => { g.board = ev.target.checked; g.touchedBd = true; draw(); } }), '보드판에 보이기'),
+    h('label', { class: 'sc-chk', title: '학급보드판에 날짜 전까지 계속 보이기' }, h('input', { type: 'checkbox', checked: g.notice, disabled: g.del, onchange: (ev) => { g.notice = ev.target.checked; if (g.notice) g.board = true; draw(); } }), '📌 공지')];
+  const dateIn = (g) => h('input', { type: 'date', class: 'sc-date', value: g.date, disabled: g.del, onchange: (ev) => { if (ev.target.value) g.date = ev.target.value; else ev.target.value = g.date; draw(); } });
+  let first = true;
   const draw = () => {
-    const listEl = edits.length ? h('div', { class: 'sc-elist' }, edits.map((e) => h('div', { class: 'sc-erow' + (e.del ? ' del' : '') },
-      h('input', { value: e.text, maxlength: 100, disabled: e.del, oninput: (ev) => { e.text = ev.target.value; } }),
-      bdChk(e, e.del), ntChk(e, e.del),
-      e.imp ? h('span', { class: 'sc-imp', title: '파일로 가져온 일정' }, '가져옴') : null,
-      h('button', { class: 'sm ghost', 'data-noic': '1', title: e.del ? '지우기 취소' : '지우기', onclick: () => { e.del = !e.del; draw(); } }, e.del ? '되살리기' : '✕')))) : h('div', { class: 'muted', style: 'margin-bottom:6px' }, '이 칸에 등록된 일정이 없어요.');
-    const addIn = h('input', { value: add.text, maxlength: 100, placeholder: p ? '예) 영어, 과학실, 강당' : '예) 현장체험학습, 학부모 상담 주간', oninput: (ev) => { add.text = ev.target.value; }, onkeydown: (ev) => { if (ev.key === 'Enter') ok(); } });
+    const ae = document.activeElement, keep = ae && ae.dataset ? ae.dataset.k : null;
+    const cards = groups.map((g, gi) => h('div', { class: 'sc-gcard' + (g.del ? ' del' : '') },
+      h('div', { class: 'sc-erow' },
+        h('input', { value: g.text, maxlength: 100, disabled: g.del, 'data-k': 'g' + gi, oninput: (ev) => { g.text = ev.target.value; } }),
+        g.imp ? h('span', { class: 'sc-imp', title: '파일로 가져온 일정' }, '가져옴') : null,
+        h('button', { class: 'sm ghost', 'data-noic': '1', title: g.del ? '지우기 취소' : '이 일정 지우기 (모든 교시)', onclick: () => { g.del = !g.del; draw(); } }, g.del ? '되살리기' : '✕ 지우기')),
+      h('div', { class: 'sc-ps' }, h('span', { class: 'muted sc-lab' }, '날짜'), dateIn(g), ...flags(g)),
+      chips(g)));
+    const addIn = h('input', { value: add.text, maxlength: 100, 'data-k': 'add', placeholder: p ? '예) 영어, 과학실, 강당' : '예) 현장체험학습, 학부모 상담 주간', oninput: (ev) => { add.text = ev.target.value; }, onkeydown: (ev) => { if (ev.key === 'Enter') ok(); } });
     box.replaceChildren(box.firstChild,
-      h('div', { class: 'opt-title' }, '등록된 일정'), listEl,
-      h('div', { class: 'opt-title' }, '새 일정'),
-      addIn,
-      h('div', { class: 'sc-ps' }, h('span', { class: 'muted' }, '넣을 칸'), Array.from({ length: P + 1 }, (_, q) => h('label', { class: 'sc-chk' + (add.ps.has(q) ? ' on' : '') },
-        h('input', { type: 'checkbox', checked: add.ps.has(q), onchange: (ev) => { ev.target.checked ? add.ps.add(q) : add.ps.delete(q); draw(); } }), pName(q))),
-        ),
+      groups.length ? h('div', { class: 'opt-title' }, '등록된 일정') : '',
+      groups.length ? h('div', { class: 'sc-elist' }, cards) : '',
+      h('div', { class: 'opt-title' }, groups.length ? '새 일정 더하기' : '새 일정'),
+      h('div', { class: 'sc-gcard new' }, addIn,
+        h('div', { class: 'sc-ps' }, h('span', { class: 'muted sc-lab' }, '날짜'), dateIn(add), ...flags(add)),
+        chips(add, () => { if (!add.touchedBd) add.board = add.ps.has(0); })),
       h('div', { class: 'row', style: 'justify-content:flex-end;gap:6px;margin-top:14px' }, h('button', { onclick: close }, '취소'), h('button', { class: 'primary', onclick: ok }, '저장')));
-    setTimeout(() => { if (!edits.length) addIn.focus(); }, 0);
+    const f = keep && box.querySelector(`[data-k="${keep}"]`);
+    if (f) f.focus(); else if (first && !groups.length) setTimeout(() => addIn.focus(), 0);
+    first = false;
   };
   const ok = () => {
     let n = 0;
-    edits.forEach((e) => {
-      const t = e.text.trim(), o = mine.find((x) => x.id === e.id);
-      if (e.del || !t) { delete SC.data.ev[e.id]; n++; return; }
-      if (t !== o.text || e.notice !== o.notice || e.board !== o.board) { put({ ...e, text: t, imp: t === o.text ? e.imp : false }); n++; }   // 내용을 고친 '가져온 일정'은 직접 적은 일정이 됨 (다시 가져와도 지워지지 않게)
-    });
+    for (const g of groups) {
+      const t = g.text.trim();
+      if (!g.del && t && !g.ps.size) return toast(`"${t}" 일정의 교시를 하나 이상 골라 주세요 (지우려면 ✕ 지우기)`, true);
+    }
     const t = add.text.trim();
-    if (t) { if (!add.ps.size) return toast('넣을 칸(일정·교시)을 하나 이상 골라 주세요', true); add.ps.forEach((q) => { if (!items().some((x) => sigOf(x) === sigOf({ date, p: q, text: t }))) { put({ date, p: q, text: t, board: !q }); n++; } }); }
+    if (t && !add.ps.size) return toast('새 일정을 넣을 교시(일정·교시)를 하나 이상 골라 주세요', true);
+    for (const g of groups) {
+      const gt = g.text.trim();
+      if (g.del || !gt) { g.mem.forEach((e) => { delete SC.data.ev[e.id]; }); n++; continue; }
+      if (gt === g.o.text && g.date === g.o.date && psKey(g) === g.o.ps && g.board === g.o.board && g.notice === g.o.notice) continue;
+      const imp = g.imp && gt === g.o.text && g.date === g.o.date;   // 내용·날짜를 고친 '가져온 일정'은 직접 적은 일정이 됨 (다시 가져와도 지워지지 않게)
+      g.mem.forEach((e) => { delete SC.data.ev[e.id]; });
+      g.ps.forEach((q) => { if (!items().some((x) => sigOf(x) === sigOf({ date: g.date, p: q, text: gt }))) put({ date: g.date, p: q, text: gt, imp, board: g.board, notice: g.notice }); });
+      n++;
+    }
+    if (t) add.ps.forEach((q) => { if (!items().some((x) => sigOf(x) === sigOf({ date: add.date, p: q, text: t }))) { put({ date: add.date, p: q, text: t, board: add.board, notice: add.notice }); n++; } });
     close(); if (n) { save(); redraw(); toast('일정을 저장했어요'); }
   };
   draw();

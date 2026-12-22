@@ -5,7 +5,7 @@ const APP = window.APP;
 const { h, toast, errMsg } = APP;
 
 const C = { index: null, cache: {}, cur: null, pend: false, cv: false, bmode: 'h', missing: new Set(), seen: null, deleted: new Set(), unsaved: null };
-APP.onClear.push(() => { C.index = null; C.cache = {}; C.cur = null; C.missing = new Set(); C.seen = null; C.deleted = new Set(); C.unsaved = null; });
+APP.onClear.push(() => { try { clearTimeout(saveT); clearTimeout(saveIdxT); saveIdxT = null; } catch (e) { /* 아직 없음 */ } C.index = null; C.cache = {}; C.cur = null; C.missing = new Set(); C.seen = null; C.deleted = new Set(); C.unsaved = null; });
 APP.onRefresh(async () => { if (typeof flushContest === 'function') await flushContest(); C.index = null; C.cache = {}; });
 try { const p = JSON.parse(localStorage.getItem('contest_view') || '{}'); C.pend = !!p.pend; C.cv = !!p.cv; C.bmode = p.bmode || 'h'; C.sort = ['asc', 'desc'].includes(p.sort) ? p.sort : 'order'; } catch (e) { /* 기본 */ }
 const saveView = () => { try { localStorage.setItem('contest_view', JSON.stringify({ pend: C.pend, cv: C.cv, bmode: C.bmode, sort: C.sort })); } catch (e) { /* 저장 안 됨 */ } };
@@ -599,6 +599,25 @@ function teamBoard(T, rd, lockCount) {
    · 팀장이 팀 안의 출전 순서를 정해요.
    ===================================================== */
 const FMT = { league: '리그', tournament: '토너먼트', bw: '청백전' };
+/* 학급 기초설정 → 데이터 관리 → 백업: 대회마다 시트 하나 (경기 순서 · 일정 · 결과) */
+APP.contestBackup = async () => {
+  await flushContest().catch(() => {}); if (saveIdxT) await flushIndex();
+  const idx = (await APP.kvGet(['contest:index']))['contest:index'], list = idx && Array.isArray(idx.list) ? idx.list : [];
+  if (!list.length) return [];
+  const vals = await APP.kvGet(list.map((x) => keyOf(x.id))), UN = { class: '반대항', team: '팀', individual: '개인' }, out = [];
+  const sum = [['대회', '형식', '참가 단위', '참가', '경기 진행', '만든 날짜']];
+  for (const x of list) {
+    const o = vals[keyOf(x.id)]; if (!o) continue;
+    let c; try { c = o.v === 2 ? unpack(o) : migrate(o); } catch (e) { continue; }
+    const nm = (i) => (i != null && c.entrants && c.entrants[i] ? c.entrants[i].name : '미정'), p = progress(c);
+    sum.push([c.name || '', FMT[c.format] || '', UN[c.unit] || '', (c.entrants || []).map((e) => e.name).join(', '), c.format === 'bw' ? '' : `${p.done} / ${p.total}`, c.created ? new Date(c.created).toLocaleDateString('ko-KR') : '']);
+    if (c.format === 'bw') continue;
+    const rows = [['순서', '구분', '왼쪽', '결과', '오른쪽', '날짜', '교시', '장소']];
+    allGames(c).forEach((g, n) => rows.push([n + 1, g.name || (g.r != null && c.format === 'league' ? `${(g.r || 0) + 1}R` : ''), nm(g.a), g.res ? scText(c, g.res) : '', nm(g.b), g.date || '', g.period ? g.period + '교시' : '', g.place || '']));
+    out.push({ name: `대회_${c.name || '이름 없음'}`, rows, widths: [6, 10, 16, 10, 16, 12, 8, 14] });
+  }
+  return sum.length > 1 ? [{ name: '대회 목록', rows: sum, widths: [24, 10, 10, 50, 10, 12] }, ...out] : [];
+};
 const DVN2 = { m: '남자부', f: '여자부' };
 const BWUI = { rec: {} };   // 화면 모양(기록 모드)은 저장하지 않고 이 창에서만 기억
 const bwSets = (c) => (c.bw.split ? c.bw.sets : [c.bw]);   // 남녀 따로면 남자부·여자부 두 묶음(각각 청팀·백팀), 아니면 하나
