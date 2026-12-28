@@ -11,7 +11,7 @@ try { const p = JSON.parse(localStorage.getItem('contest_view') || '{}'); C.pend
 const saveView = () => { try { localStorage.setItem('contest_view', JSON.stringify({ pend: C.pend, cv: C.cv, bmode: C.bmode, sort: C.sort })); } catch (e) { /* 저장 안 됨 */ } };
 
 const UNIT = { individual: '개인', team: '팀', class: '반대항' };
-const SCORING = [['score', '득점·실점'], ['sets', '세트 스코어'], ['wdl', '승·무·패']];
+const SCORING = [['score', '득점·실점'], ['sets', '세트 스코어'], ['wdl', '승·무·패'], ['bowling', '볼링 점수판(10프레임)']];   // 볼링 점수판은 볼링 종목일 때만 보여요
 const roster = () => APP.roster();
 const stu = (n) => roster().find((s) => s.num === n);
 const gcls = (g) => APP.gcls(g);
@@ -62,8 +62,15 @@ function bracket(c, dv) {
   }
   let third = null;
   if (c.third && R >= 2) { const sf = rounds[R - 2]; const a = sf[0].l, b = sf[1].l; third = { key: P + 'third', third: true, a, b, res: a != null && b != null ? c.res[P + 'third'] || null : null, name: '3·4위전', court: cst, no: ++no, div: dv || '', ...((c.sched || {})[P + 'third'] || {}) }; }
-  return { rounds, third, final: rounds[R - 1][0], dv: dv || '' };
+  const pre = R >= 2 && preOn(c, rounds[0]);
+  if (pre) rounds[0].forEach((m) => { m.name = '예선'; });   // 예선 모드: 대진은 그대로, 부르는 이름과 보이는 모양만 바뀜
+  return { rounds, third, final: rounds[R - 1][0], dv: dv || '', prelim: pre, byes: byeCount(rounds[0]) };
 }
+/* ---------- 예선: 10팀이면 16강(부전승 6) 대신 '예선 2경기 → 8강'으로 보여 주기 ---------- */
+const byeCount = (r0) => r0.filter((m) => m.bye).length;
+/* c.prelim: true(예선 모드) · false(처음 대진 그대로) · 없음(부전승이 실제 경기보다 많으면 예선 모드) */
+const preOn = (c, r0) => { const by = byeCount(r0); if (!by) return false; return c.prelim != null ? !!c.prelim : by > r0.length - by; };
+const prelimText = (n) => { let size = 2; while (size < n) size *= 2; const by = size - n, real = size / 2 - by; return { size, by, real, full: `${roundName(size / 2)}부터 (부전승 ${by})`, pre: `${roundName(size / 4)}부터 (예선 ${real}경기)` }; };
 /* 리그 경기 순서: 빅매치는 뒤로, 한 차례(경기장 수만큼)에 같은 참가자가 겹치지 않게 */
 /* 팀 이름 옆에 팀원 이름 (팀 대회) */
 function memEl(c, i, cls) {
@@ -189,8 +196,8 @@ const scText = (c, r) => (!r ? 'vs' : c.scoring === 'wdl' ? (r.w === 'a' ? '승 
 
 /* ---------- 저장 (경기·기록을 짧게 줄여서) ---------- */
 const keyOf = (id) => 'contest:c:' + id;
-const pack = (c) => ({ v: 2, ...c, matches: c.matches ? c.matches.map((m) => (m.date || m.period || m.place ? [m.a, m.b, m.r, m.date || null, m.period || null, m.place || null] : [m.a, m.b, m.r])) : undefined, res: Object.fromEntries(Object.entries(c.res || {}).map(([k, r]) => [k, [r.sa ?? null, r.sb ?? null, r.w]])) });
-const unpack = (o) => ({ ...o, matches: o.matches ? o.matches.map((m) => ({ a: m[0], b: m[1], r: m[2], ...(m[3] || m[4] || m[5] ? { date: m[3] || undefined, period: m[4] || undefined, place: m[5] || undefined } : {}) })) : undefined, res: Object.fromEntries(Object.entries(o.res || {}).map(([k, r]) => [k, { sa: r[0], sb: r[1], w: r[2] }])), out: o.out || {}, big: o.big || {}, live: o.live || {} });
+const pack = (c) => ({ v: 2, ...c, matches: c.matches ? c.matches.map((m) => (m.date || m.period || m.place ? [m.a, m.b, m.r, m.date || null, m.period || null, m.place || null] : [m.a, m.b, m.r])) : undefined, res: Object.fromEntries(Object.entries(c.res || {}).map(([k, r]) => [k, r.bowl ? [r.sa ?? null, r.sb ?? null, r.w, r.bowl] : [r.sa ?? null, r.sb ?? null, r.w]])) });   // 볼링은 4번째에 점수판
+const unpack = (o) => ({ ...o, matches: o.matches ? o.matches.map((m) => ({ a: m[0], b: m[1], r: m[2], ...(m[3] || m[4] || m[5] ? { date: m[3] || undefined, period: m[4] || undefined, place: m[5] || undefined } : {}) })) : undefined, res: Object.fromEntries(Object.entries(o.res || {}).map(([k, r]) => [k, r[3] ? { sa: r[0], sb: r[1], w: r[2], bowl: r[3] } : { sa: r[0], sb: r[1], w: r[2] }])), out: o.out || {}, big: o.big || {}, live: o.live || {} });
 /* 예전 형식(v1) 대회 옮기기 */
 function migrate(o) {
   const ms = (o.matches || []).map((a) => ({ a: a[0] ?? null, b: a[1] ?? null, r: a[2] || 0, sa: a[5] ?? null, sb: a[6] ?? null, w: a[7] || 0, k: a[10] || null, p: a[11] || null }));
@@ -337,29 +344,84 @@ const stepper = (val, min, max, on, cls) => h('div', { class: 'cz-stepper ' + (c
   h('input', { type: 'number', inputmode: 'numeric', value: val, min, max, onchange: (e) => on(Math.max(min, Math.min(max, Number(e.target.value) | 0))) }),
   h('button', { type: 'button', onclick: () => on(Math.min(max, val + 1)) }, '+'));
 /* 종목 이름 → 어울리는 아이콘 (설정에서 바꿀 수 있어요) */
-const SPORTS = [[/축구|풋살|킥볼|발야구/, '⚽'], [/농구/, '🏀'], [/배구|피구|티볼 ?배구/, '🏐'], [/야구|티볼|소프트볼/, '⚾'], [/배드민턴|셔틀/, '🏸'], [/탁구/, '🏓'],
+const SPORTS = [[/축구|풋살|킥볼|발야구/, '⚽'], [/농구/, '🏀'], [/피구/, '@dodge'], [/배구|티볼 ?배구/, '🏐'], [/야구|티볼|소프트볼/, '⚾'], [/배드민턴|셔틀/, '🏸'], [/탁구/, '🏓'],
   [/테니스|정구/, '🎾'], [/줄넘기|줄다리기/, '🪢'], [/이어달리기|계주|달리기|육상|마라톤|릴레이/, '🏃'], [/수영/, '🏊'], [/볼링/, '🎳'], [/골프|그라운드 ?골프/, '⛳'],
   [/핸드볼/, '🤾'], [/플라잉 ?디스크|원반|프리스비/, '🥏'], [/컬링/, '🥌'], [/씨름|레슬링/, '🤼'], [/태권도|유도|검도|무술/, '🥋'], [/하키|플로어볼/, '🏑'],
   [/럭비|풋볼|플래그/, '🏉'], [/자전거|사이클/, '🚴'], [/스키|썰매/, '⛷️'], [/스케이트|빙상/, '⛸️'], [/양궁|활쏘기|과녁/, '🎯'], [/다트/, '🎯'], [/체스|바둑|장기|오목/, '♟️'],
   [/보드게임|윷|주사위|카드/, '🎲'], [/퀴즈|골든벨|도전/, '❓'], [/노래|합창|음악/, '🎵'], [/그림|미술/, '🎨'], [/줄|공기|딱지|제기/, '🪀'], [/게임|e스포츠|이스포츠/, '🎮']];
 const sportIcon = (name) => { const t = String(name || ''); for (const [re, ic] of SPORTS) if (re.test(t)) return ic; return '🏆'; };
-const icOf = (x) => (x && x.icon) || sportIcon(x && x.name);
-const ICON_PICKS = ['⚽', '🏀', '🏐', '⚾', '🏸', '🏓', '🎾', '🏃', '🪢', '🥏', '🏉', '🏑', '🎳', '⛳', '🥌', '🤼', '🥋', '♟️', '🎲', '❓', '🎯', '🏊', '🚴', '🏆'];
+const icOf = (x) => { const ic = (x && x.icon) || sportIcon(x && x.name); return ic === '🏐' && /피구/.test((x && x.name) || '') ? '@dodge' : ic; };   // 예전에 만든 피구 대회(🏐)도 피구공으로
+/* 그림 파일이 있는 아이콘은 <img>, 아니면 글자(이모지) */
+const IC_IMG = { '@dodge': ['assets/img/dodgeball.png', '피구공'], '🏐': ['assets/img/volleyball.png', '배구공'] };
+const icEl = (ic) => (IC_IMG[ic] ? h('img', { class: 'cz-icsvg', src: IC_IMG[ic][0], alt: IC_IMG[ic][1], draggable: 'false' }) : document.createTextNode(ic || ''));
+const icName = (ic) => (IC_IMG[ic] ? IC_IMG[ic][1] : ic);
+const ICON_PICKS = ['⚽', '🏀', '🏐', '@dodge', '⚾', '🏸', '🏓', '🎾', '🏃', '🪢', '🥏', '🏉', '🏑', '🎳', '⛳', '🥌', '🤼', '🥋', '♟️', '🎲', '❓', '🎯', '🏊', '🚴', '🏆'];
 const RUN_KIND = (ic) => /🏃|🏊|🚴|🤾|🤼|⛷️|⛸️/.test(ic) ? 'hop' : /🏆|❓|🎵|🎨|🎮|♟️|🎯/.test(ic) ? 'sway' : 'roll';
 const bar = (pct, ic) => h('span', { class: 'cz-bar' + (ic ? ' has-run' : '') }, h('i', { style: `width:${pct}%` }),
-  ic ? h('span', { class: 'cz-run ' + RUN_KIND(ic), style: `left:${pct}%` }, h('em', null, ic)) : null);
-/* 아이콘 고르기 칸 (d.icon: 비우면 이름으로 자동) */
-function iconField(d) {
+  ic ? h('span', { class: 'cz-run ' + RUN_KIND(ic), style: `left:${pct}%` }, h('em', null, icEl(ic))) : null);
+/* ---------- 종목 규칙: 이름이나 고른 아이콘으로 종목을 찾아 다음 단계 설정을 그 종목에 맞춤 (모두 바꿀 수 있음) ----------
+   kind: team(팀전) · racket(라켓) · bowling(볼링) · solo(개인전) / size: 한 팀(경기) 기준 인원 */
+const PRESETS = [
+  { key: 'kickball', name: '발야구', re: /발야구|킥볼/, ic: null, kind: 'team', size: 9, scoring: 'score' },
+  { key: 'soccer', name: '축구', re: /축구|풋살/, ic: '⚽', kind: 'team', size: 11, scoring: 'score', draw: true },
+  { key: 'basket', name: '농구', re: /농구/, ic: '🏀', kind: 'team', size: 5, scoring: 'score' },
+  { key: 'dodge', name: '피구', re: /피구/, ic: '@dodge', kind: 'team', size: 12, scoring: 'wdl' },
+  { key: 'volley', name: '배구', re: /배구/, ic: '🏐', kind: 'team', size: 6, scoring: 'sets', sets: 3 },
+  { key: 'baseball', name: '야구', re: /야구|티볼|소프트볼/, ic: '⚾', kind: 'team', size: 9, scoring: 'score' },
+  { key: 'handball', name: '핸드볼', re: /핸드볼/, ic: '🤾', kind: 'team', size: 7, scoring: 'score' },
+  { key: 'disc', name: '플라잉디스크', re: /플라잉 ?디스크|얼티미트|프리스비|원반/, ic: '🥏', kind: 'team', size: 7, scoring: 'score' },
+  { key: 'rugby', name: '럭비', re: /럭비|플래그 ?풋볼|태그 ?럭비/, ic: '🏉', kind: 'team', size: 7, scoring: 'score' },
+  { key: 'hockey', name: '하키', re: /하키|플로어볼/, ic: '🏑', kind: 'team', size: 6, scoring: 'score', draw: true },
+  { key: 'curling', name: '컬링', re: /컬링/, ic: '🥌', kind: 'team', size: 4, scoring: 'score' },
+  { key: 'tug', name: '줄다리기', re: /줄다리기/, ic: null, kind: 'team', size: 10, scoring: 'sets', sets: 3 },
+  { key: 'badminton', name: '배드민턴', re: /배드민턴|셔틀/, ic: '🏸', kind: 'racket', size: 2, scoring: 'sets', sets: 3, target: 21 },
+  { key: 'pingpong', name: '탁구', re: /탁구/, ic: '🏓', kind: 'racket', size: 1, scoring: 'score', target: 11 },
+  { key: 'tennis', name: '테니스', re: /테니스|정구/, ic: '🎾', kind: 'racket', size: 2, scoring: 'sets', sets: 3 },
+  { key: 'bowling', name: '볼링', re: /볼링/, ic: '🎳', kind: 'bowling', size: 1, scoring: 'bowling' },
+  { key: 'ssireum', name: '씨름', re: /씨름|팔씨름|레슬링/, ic: '🤼', kind: 'solo', scoring: 'wdl' },
+  { key: 'martial', name: '무술', re: /태권도|유도|검도|무술|택견/, ic: '🥋', kind: 'solo', scoring: 'wdl' },
+  { key: 'board', name: '보드게임', re: /보드 ?게임|체스|바둑|장기|오목|윷/, ic: '♟️', kind: 'solo', scoring: 'wdl' },
+  { key: 'dice', name: '주사위', re: /주사위/, ic: '🎲', kind: 'solo', scoring: 'score' },
+  { key: 'darts', name: '다트', re: /다트/, ic: '🎯', kind: 'solo', scoring: 'score' }];
+const KIND_N = { team: '팀전', racket: '라켓 종목', bowling: '볼링', solo: '개인전' };
+/* 이름에서 먼저 찾고, 없으면 직접 고른 아이콘으로 (이름으로 자동으로 정해진 아이콘은 쓰지 않음) */
+const presetFor = (name, icon) => { const t = String(name || ''); return PRESETS.find((P) => P.re.test(t)) || (icon ? PRESETS.find((P) => P.ic && P.ic === icon) : null) || null; };
+const presetByKey = (k) => PRESETS.find((P) => P.key === k) || null;
+const presetIc = (P) => P.ic || sportIcon(P.name);
+function presetDesc(P) {
+  const sc = P.scoring === 'wdl' ? '승패만 기록' : P.scoring === 'sets' ? `${P.sets}세트` + (P.target ? `·${P.target}점` : '') : P.scoring === 'bowling' ? '볼링 점수판(10프레임)' : P.target ? `${P.target}점 선취` : '득점·실점';
+  const who = P.kind === 'team' ? `한 팀 ${P.size}명 기준` : P.kind === 'racket' ? (P.size === 2 ? '복식(2명) 기준' : '단식 기준') : P.kind === 'bowling' ? '개인·팀 모두' : '한 명씩 겨뤄요';
+  return [KIND_N[P.kind], who, sc, P.draw ? '무승부 있음' : ''].filter(Boolean).join(' · ');
+}
+/* 그 종목에 맞게 채우기: sport, scoring, sets, draw, unit, teamSize, 청백전 규칙 */
+function applyPreset(d, P) {
+  d.sport = P.key; d.scoring = P.scoring; if (P.sets) d.sets = P.sets;
+  d.useTarget = !!P.target && P.scoring === 'score'; if (P.target) d.target = P.target;
+  d.draw = !!P.draw; d.tie = P.scoring === 'wdl' ? 'h2h' : 'diff';
+  d.teamSize = P.size || null;
+  if (d.format === 'bw') {
+    if (d.unit !== 'class' && d.unit !== 'team') d.unit = 'individual';
+    if (P.kind === 'team') d.bw = { size: P.size, every: 0, target: 0 };   // 팀전: 교체 없이, 경기 끝내기로 종료
+    else if (P.kind === 'racket') d.bw = { size: P.size, every: 5, target: P.target || 21 };
+  } else if (d.unit !== 'class') d.unit = P.kind === 'team' || (P.kind === 'racket' && P.size > 1) ? 'team' : 'individual';
+}
+const showPreset = (P) => (P ? h('div', { class: 'cz-preset' }, h('span', { class: 'cz-preset-ic' }, icEl(presetIc(P))), h('span', null, h('b', null, `${P.name} 규칙으로 맞춰요`), h('small', null, presetDesc(P) + ' · 다음 단계에서 모두 바꿀 수 있어요')))
+  : h('div', { class: 'cz-preset none' }, h('span', null, h('small', null, '이름에 종목(축구·피구·배드민턴·볼링 등)을 넣거나 종목 아이콘을 고르면 경기 규칙이 그 종목에 맞춰져요.'))));
+const presetBanner = (d) => { const P = presetByKey(d.sport); return P ? h('div', { class: 'cz-preset' }, h('span', { class: 'cz-preset-ic' }, icEl(presetIc(P))), h('span', null, h('b', null, `${P.name} 규칙으로 맞췄어요`), h('small', null, presetDesc(P) + ' · 아래에서 바꿀 수 있어요'))) : null; };
+/* 아이콘 고르기 칸 (d.icon: 비우면 이름으로 자동). onPick: 아이콘이 바뀌면 알려 줌 (종목 규칙 미리보기 등) */
+function iconField(d, onPick) {
   const box = h('div', { class: 'field cz-icf' });
+  const curOf = () => icOf({ icon: d.icon, name: d.name });
+  const tell = () => { if (onPick) onPick(curOf()); };
   const rd = () => {
-    const auto = sportIcon(d.name), cur = d.icon || auto;
+    const auto = icOf({ name: d.name }), cur = curOf();
     box.replaceChildren(h('label', null, '진행 바 아이콘'),
       h('div', { class: 'cz-icrow' },
-        h('span', { class: 'cz-icnow' }, cur),
-        h('input', { value: d.icon || '', placeholder: `자동: ${auto}`, maxlength: 4, style: 'width:90px', oninput: (e) => { d.icon = e.target.value.trim(); box.querySelector('.cz-icnow').textContent = d.icon || sportIcon(d.name); } }),
-        h('button', { type: 'button', class: 'sm', 'data-noic': '1', onclick: () => { d.icon = ''; rd(); } }, '자동으로')),
-      h('div', { class: 'cz-icpick' }, ICON_PICKS.map((ic) => h('button', { type: 'button', class: 'cz-icb' + (cur === ic ? ' on' : ''), 'data-noic': '1', onclick: () => { d.icon = ic; rd(); } }, ic))),
-      h('div', { class: 'muted', style: 'font-size:12px' }, '대회 이름에 맞춰 자동으로 골라요. 다른 걸 쓰려면 고르거나 이모지를 넣어 주세요.'));
+        h('span', { class: 'cz-icnow' }, icEl(cur)),
+        h('input', { value: IC_IMG[d.icon] ? '' : d.icon || '', placeholder: `자동: ${icName(auto)}`, maxlength: 4, style: 'width:110px', oninput: (e) => { d.icon = e.target.value.trim(); box.querySelector('.cz-icnow').replaceChildren(icEl(curOf())); box.querySelectorAll('.cz-icb').forEach((b) => b.classList.toggle('on', b.dataset.ic === curOf())); tell(); } }),
+        h('button', { type: 'button', class: 'sm', 'data-noic': '1', onclick: () => { d.icon = ''; rd(); tell(); } }, '자동으로')),
+      h('div', { class: 'cz-icpick' }, ICON_PICKS.map((ic) => h('button', { type: 'button', class: 'cz-icb' + (cur === ic ? ' on' : ''), 'data-noic': '1', 'data-ic': ic, title: icName(ic), onclick: () => { d.icon = ic; rd(); tell(); } }, icEl(ic)))),
+      h('div', { class: 'muted', style: 'font-size:12px' }, '대회 이름에 맞춰 자동으로 골라요. 종목 아이콘을 고르면 다음 단계의 경기 규칙도 그 종목에 맞춰져요. 목록에 없으면 이모지를 직접 넣어 주세요.'));
   };
   rd(); box.refresh = rd;
   return box;
@@ -391,8 +453,8 @@ function rulesBody(d, rd, isL, lock) {
           seg(d.split ? 'y' : 'n', [['n', '함께', lock.split && d.split], ['y', '남녀 따로', lock.split && !d.split]], (v) => { d.split = v === 'y'; splitCourtsOn(d); rd(); })) : null,
         lock.edit ? null : setRow('대진 배치', '', seg(d.seed, [['random', '무작위'], ['order', '고른 순서']], (v) => { d.seed = v; rd(); }))),
     h('div', { class: 'cz-sec' }, h('b', { class: 'cz-sec-t' }, '기록'),
-      setRow('기록 방식', lock.scoring ? '기록이 있어서 바꿀 수 없어요' : d.scoring === 'score' ? '양쪽 점수를 모두 적어요' : d.scoring === 'sets' ? '이긴 세트 수만 적어요 (예 2:1)' : '누가 이겼는지만 적어요',
-        seg(d.scoring, SCORING.map(([v, n]) => [v, n, lock.scoring && v !== d.scoring]), (v) => { d.scoring = v; if (v === 'wdl') d.tie = 'h2h'; rd(); })),
+      setRow('기록 방식', lock.scoring ? '기록이 있어서 바꿀 수 없어요' : d.scoring === 'score' ? '양쪽 점수를 모두 적어요' : d.scoring === 'bowling' ? '참가자마다 10프레임 점수판에 적으면 점수가 저절로 계산돼요' : d.scoring === 'sets' ? '이긴 세트 수만 적어요 (예 2:1)' : '누가 이겼는지만 적어요',
+        seg(d.scoring, SCORING.filter(([v]) => v !== 'bowling' || d.sport === 'bowling' || d.scoring === 'bowling').map(([v, n]) => [v, n, lock.scoring && v !== d.scoring]), (v) => { d.scoring = v; if (v === 'wdl') d.tie = 'h2h'; rd(); })),
       d.scoring === 'score' ? setRow('목표 점수', '먼저 이 점수에 닿으면 끝', h('span', { class: 'cz-inline' }, seg(d.useTarget ? 'y' : 'n', [['n', '없음'], ['y', '있음']], (v) => { d.useTarget = v === 'y'; rd(); }), d.useTarget ? stepper(d.target, 1, 99, (v) => { d.target = v; rd(); }) : null)) : null,
       d.scoring === 'sets' ? setRow('세트 수', `${Math.ceil(d.sets / 2)}세트를 먼저 따면 승리`, seg(d.sets, [[1, '단판'], [3, '3세트'], [5, '5세트']].map(([v, n]) => [v, n, lock.scoring && v !== d.sets]), (v) => { d.sets = v; rd(); })) : null),
     h('div', { class: 'cz-sec' }, h('b', { class: 'cz-sec-t' }, '경기장'),
@@ -625,24 +687,30 @@ const bwCur = (c) => (c.bw.split ? c.bw.sets[Math.min(c.bw.sel || 0, c.bw.sets.l
 const bwLineup = (ord, size, k) => { const n = ord.length; if (!n) return []; if (n <= size) return ord.slice(); return Array.from({ length: size }, (_, j) => ord[(k + j) % n]); };   // 선수가 코트 인원 이하면 교체 없음
 /* 한 경기의 점수·코트 위 선수·선수별 기록을 득점 기록(log)에서 계산 (log: 0=청 득점, 1=백 득점) */
 function bwCalc(c, g, X0) {
-  const B = c.bw, X = X0 || B, ord = g.ord || X.teams.map((t) => t.order), every = g.every || B.every, size = g.size || B.size, target = g.target || B.target;
+  const B = c.bw, X = X0 || B, ord = g.ord || X.teams.map((t) => t.order), every = g.every ?? B.every ?? 5, size = g.size || B.size, target = g.target ?? B.target ?? 21;   // every 0 = 교체 없음, target 0 = 직접 끝내기
   const sc = [0, 0], stats = new Map(); let total = 0;
   const bump = (i) => { if (!stats.has(i)) stats.set(i, { on: 0, f: 0, a: 0 }); return stats.get(i); };
+  const kOf = (t) => (every ? Math.floor(t / every) : 0);
   (g.log || []).forEach((side) => {
-    const k = Math.floor(total / every);
+    const k = kOf(total);
     [0, 1].forEach((t) => bwLineup(ord[t], size, k).forEach((i) => { const s = bump(i); s.on++; if (side === t) s.f++; else s.a++; }));
     sc[side]++; total++;
   });
-  const k = Math.floor(total / every), win = sc[0] >= target ? 0 : sc[1] >= target ? 1 : null, ended = win != null;
+  const k = kOf(total), ended = target ? (sc[0] >= target || sc[1] >= target) : !!g.end;
+  const win = !ended ? null : sc[0] > sc[1] ? 0 : sc[1] > sc[0] ? 1 : null, draw = ended && win == null;
   const lineup = [0, 1].map((t) => bwLineup(ord[t], size, k));
   const queue = [0, 1].map((t) => { const n = ord[t].length; return n > size ? Array.from({ length: n - size }, (_, j) => ord[t][(k + size + j) % n]) : []; });
-  const swapped = total > 0 && total % every === 0 && !ended;   // 방금 교체 점수에 닿았음
+  const swapped = !!every && total > 0 && total % every === 0 && !ended;   // 방금 교체 점수에 닿았음
   const change = swapped ? [0, 1].map((t) => { const n = ord[t].length; return n > size ? { out: ord[t][(k - 1 + n) % n], mid: size > 1 ? ord[t][k % n] : null, inn: ord[t][(k + size - 1) % n] } : null; }) : [null, null];
-  return { sc, total, k, win, ended, lineup, queue, swapped, change, stats, ord, every, size, target, nextAt: (k + 1) * every };
+  return { sc, total, k, win, draw, ended, lineup, queue, swapped, change, stats, ord, every, size, target, nextAt: every ? (k + 1) * every : Infinity };
 }
 function bwProgress(c) {
   let done = 0, total = 0;
-  bwSets(c).forEach((X) => { const g = X.games[X.games.length - 1] || { log: [] }, S = bwCalc(c, g, X); done += Math.min(Math.max(S.sc[0], S.sc[1]), S.target); total += S.target; });
+  bwSets(c).forEach((X) => {
+    const g = X.games[X.games.length - 1] || { log: [] }, S = bwCalc(c, g, X);
+    if (S.target) { done += Math.min(Math.max(S.sc[0], S.sc[1]), S.target); total += S.target; }
+    else { const gs = X.games.filter((x) => x.log.length || x.end); done += gs.filter((x) => bwCalc(c, x, X).ended).length; total += Math.max(1, gs.length); }   // 종료 점수가 없으면 끝난 경기 수로
+  });
   return { done, total, pct: total ? Math.round(done / total * 100) : 0 };
 }
 /* 청백전에서 선수별 '코트에 있는 동안 득실 차(1점당)'를 0~1로 바꾼 실력 점수 */
@@ -657,7 +725,7 @@ function bwScores(c) {
 /* 청백전 참가 단위: 개인(학생) · 팀(모둠) · 반대항(반). 팀·반이면 그 팀·반 하나가 '선수 한 명'처럼 코트에 나서고 돌아가며 교체돼요 */
 const bwWord = (u) => (u === 'class' ? '반' : u === 'team' ? '팀' : '명');
 const bwSizeOpts = (u) => (u === 'individual' || !u ? [['2', '복식 (2명)'], ['1', '단식 (1명)']] : [['1', `한 ${bwWord(u)}씩`], ['2', `두 ${bwWord(u)}씩`]]);
-const bwSizeName = (c) => (c.unit && c.unit !== 'individual' ? `${c.bw.size}${bwWord(c.unit)}씩` : c.bw.size === 1 ? '단식' : c.bw.size === 2 ? '복식' : `${c.bw.size}명씩`);
+const bwSizeName = (c) => (c.unit && c.unit !== 'individual' ? `${c.bw.size}${bwWord(c.unit)}씩` : c.bw.size === 1 ? '단식' : c.bw.size === 2 ? '복식' : `팀전 ${c.bw.size}명`);
 const bwPlayerWord = (u) => (u === 'class' ? '반' : u === 'team' ? '팀' : '선수');
 /* 팀·반을 청팀/백팀으로 나누기: S = { side: { 단위id: 0|1 }, names: ['청팀','백팀'] } */
 function bwSideBoard(units, S, rd) {
@@ -694,19 +762,39 @@ function bwUnitEdit(c, onDone) {
   rd();
 }
 /* 대회 만들기: 경기 규칙 단계 */
+/* 청백전 규칙 줄: 대회 만들기와 ⚙ 설정이 같이 씀. B = { size, every, target } (every 0 = 교체 없음, target 0 = 직접 끝내기) */
+function bwRuleRows(B, rd, U) {
+  U = U || 'individual';
+  const w = bwWord(U), solo = U === 'individual', team = solo && B.size >= 3;
+  const modeOpts = solo ? [['1', '단식'], ['2', '복식'], ['team', '팀전']] : bwSizeOpts(U);
+  const mode = team ? 'team' : String(B.size);
+  const onMode = (v) => {
+    if (v === 'team') { B.size = Math.max(3, B._team || 11); if (B.every) { B._every = B.every; B.every = 0; } if (B.target) { B._target = B.target; B.target = 0; } }   // 팀전: 교체 없이 · 직접 끝내기가 기본
+    else { if (B.size >= 3) B._team = B.size; B.size = Number(v); }
+    rd();
+  };
+  return [
+    setRow('경기 방식', team ? '축구·농구처럼 한 팀이 함께 뛰어요. 남는 인원은 후보예요' : solo ? '코트에 한 팀당 몇 명이 서는지' : `청팀·백팀에서 한 번에 몇 ${w}씩 나서는지`,
+      h('span', { class: 'cz-inline' }, seg(mode, modeOpts, onMode), team ? h('span', { class: 'cz-inline' }, h('small', null, '한 팀'), stepper(B.size, 3, 30, (v) => { B.size = v; B._team = v; rd(); }), h('small', null, '명')) : null)),
+    setRow('선수 교체', B.every ? `두 팀 점수 합이 ${B.every}점이 될 때마다 ${solo ? '선수가' : '나서는 ' + w + '이'} 교체돼요` : '처음 나선 선수가 끝까지 뛰어요',
+      h('span', { class: 'cz-inline' }, seg(B.every ? 'y' : 'n', [['n', '교체 없음'], ['y', '점수마다 교체']], (v) => { if (v === 'n') { B._every = B.every || B._every; B.every = 0; } else B.every = B._every || 5; rd(); }),
+        B.every ? stepper(B.every, 1, 30, (v) => { B.every = v; rd(); }) : null)),
+    setRow('끝내는 방법', B.target ? `한 팀이 ${B.target}점에 먼저 닿으면 끝나요` : '"⏹ 경기 끝내기"를 누르면 끝나요. 점수가 같으면 무승부예요',
+      h('span', { class: 'cz-inline' }, seg(B.target ? 'y' : 'n', [['y', '점수 선취'], ['n', '직접 끝내기']], (v) => { if (v === 'n') { B._target = B.target || B._target; B.target = 0; } else B.target = B._target || 21; rd(); }),
+        B.target ? stepper(B.target, 3, 99, (v) => { B.target = v; rd(); }) : null))];
+}
+/* 대회 만들기: 경기 규칙 단계 */
 function bwRuleBody(d, rd) {
   const B = d.bw, U = d.unit || 'individual', w = bwWord(U), solo = U === 'individual';
-  return h('div', null,
-    setRow('경기 방식', solo ? '코트에 한 팀당 몇 명이 서는지' : `청팀·백팀에서 한 번에 몇 ${w}씩 나서는지`, seg(String(B.size), bwSizeOpts(U), (v) => { B.size = Number(v); rd(); })),
-    setRow('교체 점수', `두 팀 점수를 합해 이 점수가 될 때마다 ${solo ? '선수가' : '나서는 ' + w + '이'} 교체돼요`, stepper(B.every, 1, 30, (v) => { B.every = v; rd(); })),
-    setRow('종료 점수', '한 팀이 이 점수에 먼저 닿으면 경기가 끝나요', stepper(B.target, 3, 99, (v) => { B.target = v; rd(); })),
-    h('div', { class: 'bw-how' }, h('b', null, '교체는 이렇게 돌아요'),
+  return h('div', null, ...bwRuleRows(B, rd, U),
+    B.every ? h('div', { class: 'bw-how' }, h('b', null, '교체는 이렇게 돌아요'),
       h('p', null, !solo ? `출전 순서대로 ${B.size === 2 ? `두 ${w}씩` : `한 ${w}씩`} 나서요. 두 팀 점수 합이 ${B.every}점이 될 때마다 나서던 ${w}이 들어가고 다음 순서 ${w}이 나와요. (청팀·백팀에 ${w}이 하나뿐이면 교체 없이 계속해요)`
         : B.size === 2
-        ? `출전 순서가 1·2·3·4번…이면 처음엔 1번(1번 자리)과 2번(2번 자리)이 나와요. 두 팀 점수 합이 ${B.every}점이 되면 1번이 나가고, 2번이 1번 자리로, 3번이 새로 2번 자리에 들어와요. 다음 ${B.every}점에는 2번이 나가고 3번이 1번 자리로, 4번이 들어와요. 양 팀 모두 같고, 끝 번호 다음에는 다시 1번부터 이어져요.`
-        : `출전 순서대로 한 명씩 나와요. 두 팀 점수 합이 ${B.every}점이 될 때마다 코트의 선수가 나가고 다음 순서 선수가 들어와요. 양 팀 모두 같아요.`)));
+        ? `출전 순서가 1·2·3·4번…이면 처음엔 1번(1번 자리)과 2번(2번 자리)이 나와요. 두 팀 점수 합이 ${B.every}점이 되면 1번이 나가고, 2번이 1번 자리로, 3번이 새로 2번 자리에 들어와요. 다음 ${B.every}점에는 2번이 나가고 3번이 1번 자리로, 4번이 들어와요. 양 팀 모두 같고, 끝 번호 다음에는 다시 1번부터예요.`
+        : B.size >= 3 ? `출전 순서 앞의 ${B.size}명이 나서고, 두 팀 점수 합이 ${B.every}점이 될 때마다 한 명씩 다음 순서 선수와 바뀌어요.`
+        : `출전 순서대로 한 명씩 나와요. 두 팀 점수 합이 ${B.every}점이 될 때마다 코트의 선수가 나가고 다음 순서 선수가 들어와요. 양 팀 모두 같아요.`)) : null);
 }
-const bwTeamsOk = (d, TB) => TB.teams.every((t) => t.members.length >= d.bw.size);
+const bwTeamsOk = (d, TB) => TB.teams.every((t) => t.members.length >= (d.bw.size >= 3 ? 1 : d.bw.size));   // 팀전은 경기 인원보다 적어도 괜찮아요 (모두 출전)
 /* 대회 만들기: 팀 나누기 단계 (지난 대회 성적이나 ★로 두 팀 실력을 고르게) */
 function bwTeamBody(d, TB, rd) {
   const all = roster(), byNum = (n) => all.find((s) => s.num === n);
@@ -722,7 +810,7 @@ function bwTeamBody(d, TB, rd) {
   const avg = (t) => (t.members.length ? t.members.reduce((a, n) => a + (TB.ratings && TB.ratings.has(n) ? TB.ratings.get(n) : 0.5), 0) / t.members.length * 4 + 1 : 0);
   const pairs = TB.teams.length === 4 ? [[0, 1, '남자부'], [2, 3, '여자부']] : [[0, 1, '']], hasR = !!(TB.ratings && TB.ratings.size) && TB.method !== 'random';
   const balLines = pairs.map(([i, j, nmx]) => { const a0 = avg(TB.teams[i]), a1 = avg(TB.teams[j]), gap = Math.abs(a0 - a1); return h('div', { class: 'bw-bal' + (gap > 0.5 ? ' warn' : '') }, `${nmx ? nmx + ' ' : ''}전력 균형 · ${TB.teams[i].name} 평균 ★${a0.toFixed(1)} / ${TB.teams[j].name} 평균 ★${a1.toFixed(1)} (차이 ${gap.toFixed(1)})`); });
-  const need = bwTeamsOk(d, TB) ? null : `모든 팀이 ${d.bw.size}명 이상이어야 해요.`;
+  const need = bwTeamsOk(d, TB) ? null : d.bw.size >= 3 ? '청팀·백팀에 학생을 한 명 이상씩 넣어 주세요.' : `모든 팀이 ${d.bw.size}명 이상이어야 해요.`;
   return h('div', null,
     h('p', { class: 'cz-note', style: 'margin:0 0 8px' }, '"상위·하위 섞어서"로 짜면 두 팀의 전력이 고르게 나뉘어요. 실력은 지난 대회 성적이나 아래 ★로 정해요. 팀을 짠 뒤에도 이름을 눌러 옮길 수 있어요.'),
     teamBoard(TB, rd, true),
@@ -742,9 +830,7 @@ function bwSettings(c, onSave) {
       live ? h('p', { class: 'muted', style: 'margin:0 0 10px' }, '진행 중인 경기에는 적용되지 않고, 새 경기부터 바뀐 규칙으로 해요.') : null,
       h('div', { class: 'field' }, h('label', null, '대회 이름'), h('input', { value: d.name, maxlength: 30, oninput: (e) => { d.name = e.target.value; icf.refresh(); } })), icf,
       SS.map((X, si) => h('div', { class: 'field' }, h('label', null, B.split ? `${DVN2[X.dv]} 팀 이름` : '팀 이름'), h('div', { class: 'row', style: 'gap:6px' }, h('input', { value: d.names[si][0], maxlength: 10, oninput: (e) => { d.names[si][0] = e.target.value; } }), h('input', { value: d.names[si][1], maxlength: 10, oninput: (e) => { d.names[si][1] = e.target.value; } })))),
-      setRow('경기 방식', '', seg(String(d.size), bwSizeOpts(c.unit), (v) => { d.size = Number(v); rd(); })),
-      setRow('교체 점수', '두 팀 점수 합이 이 점수가 될 때마다 교체', stepper(d.every, 1, 30, (v) => { d.every = v; rd(); })),
-      setRow('종료 점수', '한 팀이 먼저 닿으면 끝', stepper(d.target, 3, 99, (v) => { d.target = v; rd(); })));
+      ...bwRuleRows(d, rd, c.unit));
     foot.replaceChildren(h('div'), h('div', { class: 'row', style: 'gap:6px' }, h('button', { onclick: dl.close }, '취소'), h('button', { class: 'primary', disabled: !d.name.trim(), onclick: () => {
       c.name = d.name.trim(); c.icon = d.icon || c.icon; B.size = d.size; B.every = d.every; B.target = d.target; c.target = d.target;
       SS.forEach((X, si) => { X.teams[0].name = d.names[si][0].trim() || '청팀'; X.teams[1].name = d.names[si][1].trim() || '백팀'; }); dl.close(); onSave();
@@ -787,10 +873,11 @@ function bwBoard(c, X, upd, o) {
     g.log.push(t); upd();
     if (bwCalc(c, g, X).ended) { clearTimeout(saveT); saveNow(c); }   // 경기가 끝나면 바로 저장
   };
-  const undo = () => { if (!latest || !g.log.length) return; g.log.pop(); if (!g.log.length) { delete g.ord; delete g.every; delete g.size; delete g.target; } upd(); };
+  const undo = () => { if (!latest || (!g.log.length && !g.end)) return; if (g.end) { delete g.end; upd(); return; }   // 직접 끝낸 경기는 되돌리면 다시 열림
+    g.log.pop(); if (!g.log.length) { delete g.ord; delete g.every; delete g.size; delete g.target; } upd(); };
   const capMark = (t, i) => (X.teams[t].cap === i ? ' 👑' : '');
   const winsOf = (Y) => { const w = [0, 0]; Y.games.forEach((x) => { const s2 = bwCalc(c, x, Y); if (s2.win != null) w[s2.win]++; }); return w; };
-  const tabs = h('div', { class: 'bw-tabs' }, X.games.map((x, i) => { const s = bwCalc(c, x, X); return h('button', { type: 'button', class: 'bw-tab' + (i === X.cur ? ' on' : ''), onclick: () => { X.cur = i; upd(); } }, `경기 ${i + 1}`, s.win != null ? h('small', null, ` ${s.sc[0]}:${s.sc[1]}`) : null); }),
+  const tabs = h('div', { class: 'bw-tabs' }, X.games.map((x, i) => { const s = bwCalc(c, x, X); return h('button', { type: 'button', class: 'bw-tab' + (i === X.cur ? ' on' : ''), onclick: () => { X.cur = i; upd(); } }, `경기 ${i + 1}`, s.ended ? h('small', null, ` ${s.sc[0]}:${s.sc[1]}`) : null); }),
     h('button', { type: 'button', class: 'bw-tab add', onclick: async () => {
       const lastG = X.games[X.games.length - 1], ls = bwCalc(c, lastG, X);
       if (lastG.log.length && !ls.ended && !await uiConfirm('아직 끝나지 않은 경기가 있어요. 이 경기를 그대로 두고 새 경기를 시작할까요?')) return;
@@ -804,22 +891,28 @@ function bwBoard(c, X, upd, o) {
       h('div', { class: 'bw-tn' }, T.name, S.win === t ? ' 🏆' : ''),
       h('div', { class: 'bw-score' }, S.sc[t]),
       latest && !S.ended ? h('button', { type: 'button', class: 'bw-plus', onclick: () => addPoint(t) }, '+1 득점') : null,
-      h('div', { class: 'bw-court' }, S.lineup[t].map((i, slot) => h('div', { class: 'bw-pl' }, h('small', null, `${slot + 1}번 자리`), h('b', null, nm(i) + capMark(t, i))))),
-      h('div', { class: 'bw-queue' }, h('small', null, '대기'), S.queue[t].length ? S.queue[t].map((i, j) => h('span', null, j ? ' → ' : '', nm(i))) : h('span', { class: 'muted' }, ' 없음 (교체 없이 계속)')));
+      S.size >= 3 ? h('div', { class: 'bw-court many' }, h('small', null, `출전 ${S.lineup[t].length}명`), h('div', { class: 'bw-mem' }, S.lineup[t].map((i) => h('span', null, nm(i) + capMark(t, i)))))   // 팀전: 이름 묶음
+        : h('div', { class: 'bw-court' }, S.lineup[t].map((i, slot) => h('div', { class: 'bw-pl' }, h('small', null, `${slot + 1}번 자리`), h('b', null, nm(i) + capMark(t, i))))),
+      h('div', { class: 'bw-queue' }, h('small', null, S.every ? '대기' : '후보'), S.queue[t].length ? S.queue[t].map((i, j) => h('span', null, j ? (S.every ? ' → ' : ' · ') : '', nm(i))) : h('span', { class: 'muted' }, S.every ? ' 없음 (교체 없이 계속)' : ' 없음')));
   };
-  const banner = S.ended ? h('div', { class: 'bw-banner win' }, `🏆 ${X.teams[S.win].name} 승리! (${S.sc[0]} : ${S.sc[1]})`, latest ? h('button', { class: 'sm primary', onclick: () => { X.games.push({ log: [] }); X.cur = X.games.length - 1; upd(); } }, '새 경기 시작') : null)
+  const banner = S.ended ? h('div', { class: 'bw-banner win' }, S.draw ? `🤝 무승부 (${S.sc[0]} : ${S.sc[1]})` : `🏆 ${X.teams[S.win].name} 승리! (${S.sc[0]} : ${S.sc[1]})`, latest ? h('button', { class: 'sm primary', onclick: () => { X.games.push({ log: [] }); X.cur = X.games.length - 1; upd(); } }, '새 경기 시작') : null)
     : S.swapped ? h('div', { class: 'bw-banner swap' }, h('b', null, `🔄 교체! (합계 ${S.total}점)`),
       [0, 1].map((t) => { const ch = S.change[t]; return ch ? h('div', null, `${X.teams[t].name}: `, h('span', { class: 'out' }, `${nm(ch.out)} OUT`), ch.mid != null ? ` · ${nm(ch.mid)}는 1번 자리로` : '', ' · ', h('span', { class: 'in' }, `${nm(ch.inn)} IN`)) : h('div', { class: 'muted' }, `${X.teams[t].name}: 교체할 선수가 없어요`); }))
     : null;
   const mid = h('div', { class: 'bw-mid' },
     h('div', { class: 'bw-tot' }, h('small', null, '합계'), h('b', null, S.total)),
-    h('div', { class: 'bw-next' }, S.ended ? '경기 끝' : `다음 교체까지 ${S.nextAt - S.total}점`),
-    h('div', { class: 'bw-target muted' }, `${S.target}점 선취`),
-    latest ? h('button', { class: 'sm', disabled: !started, onclick: undo }, '↩ 되돌리기') : null);
+    h('div', { class: 'bw-next' }, S.ended ? '경기 끝' : S.every ? `다음 교체까지 ${S.nextAt - S.total}점` : '교체 없음'),
+    h('div', { class: 'bw-target muted' }, S.target ? `${S.target}점 선취` : '직접 끝내기'),
+    latest && !S.target && !S.ended ? h('button', { class: 'sm primary', onclick: async () => {
+      if (!await uiConfirm(`${X.teams[0].name} ${S.sc[0]} : ${S.sc[1]} ${X.teams[1].name}${S.sc[0] === S.sc[1] ? ' (무승부)' : ''}\n이 점수로 경기를 끝낼까요? (↩ 되돌리기로 다시 열 수 있어요)`)) return;
+      if (!g.log.length) { g.ord = X.teams.map((x) => x.order.slice()); g.every = B.every; g.size = B.size; g.target = B.target; }
+      g.end = true; upd(); clearTimeout(saveT); saveNow(c);
+    } }, '⏹ 경기 끝내기') : null,
+    latest ? h('button', { class: 'sm', disabled: !started && !g.end, onclick: undo }, '↩ 되돌리기') : null);
   const board = h('section', { class: 'card bw-board' + (o.title ? ' rec' : '') }, o.title ? h('div', { class: 'bw-rechead ' + X.dv }, h('b', null, o.title), h('span', null, `${X.teams[0].name} ${winsOf(X)[0]}승 · ${X.teams[1].name} ${winsOf(X)[1]}승`)) : null, o.top || null, tabs, h('div', { class: 'bw-grid' }, side(0), mid, side(1)),
-    h('div', { class: 'bw-bannerbox' }, banner || h('div', { class: 'bw-banner idle' }, S.ended ? '경기가 끝났어요' : `합계 ${S.total}점 · 다음 교체(합계 ${S.nextAt}점)까지 ${S.nextAt - S.total}점`)),
+    h('div', { class: 'bw-bannerbox' }, banner || h('div', { class: 'bw-banner idle' }, S.ended ? '경기가 끝났어요' : S.every ? `합계 ${S.total}점 · 다음 교체(합계 ${S.nextAt}점)까지 ${S.nextAt - S.total}점` : `합계 ${S.total}점 · 교체 없이 진행${S.target ? '' : ' · 끝나면 "⏹ 경기 끝내기"를 눌러요'}`)),
     // 득점 흐름: ●(청) ○(백), 교체 지점은 | 로 구분
-    started ? h('div', { class: 'bw-flow' }, (() => { const el = []; let tot = 0; g.log.forEach((t) => { tot++; el.push(h('i', { class: 'bw-dot t' + t })); if (tot % S.every === 0 && !(S.ended && tot === g.log.length)) el.push(h('em', { class: 'bw-sep', title: '교체' }, '🔄')); }); return el; })()) : null);
+    started ? h('div', { class: 'bw-flow' }, (() => { const el = []; let tot = 0; g.log.forEach((t) => { tot++; el.push(h('i', { class: 'bw-dot t' + t })); if (S.every && tot % S.every === 0 && !(S.ended && tot === g.log.length)) el.push(h('em', { class: 'bw-sep', title: '교체' }, '🔄')); }); return el; })()) : null);
   return board;
 }
 
@@ -880,7 +973,7 @@ function bwBuild(c, redraw, rerender) {
       h('div', { class: 'cz-dnm' }, h('h3', null, c.name), h('span', { class: 'muted' }, summary)),
       h('div', { class: 'cz-meta' },
         h('span', { class: 'cz-badge' }, '청백전'), h('span', { class: 'cz-badge' }, { class: '반대항', team: '팀', individual: '개인' }[c.unit || 'individual']), B.split ? h('span', { class: 'cz-badge' }, '남녀 따로') : null, h('span', { class: 'cz-badge' }, bwSizeName(c)),
-        h('span', { class: 'cz-badge' }, `${B.every}점마다 교체`), h('span', { class: 'cz-badge' }, `${B.target}점 선취`),
+        h('span', { class: 'cz-badge' }, B.every ? `${B.every}점마다 교체` : '교체 없음'), h('span', { class: 'cz-badge' }, B.target ? `${B.target}점 선취` : '경기 끝내기로 종료'),
         B.split ? h('button', { class: 'sm', title: '남자부·여자부를 탭 없이 좌우로 동시에 보며 기록해요 (넓은 화면용)', onclick: () => { BWUI.rec[c.id] = true; rerender(); } }, '🖥 기록 모드') : null,
         h('button', { class: 'sm', onclick: () => bwSettings(c, upd) }, '⚙ 설정'),
         h('button', { class: 'sm', disabled: anyPts, title: anyPts ? '득점 기록이 있으면 팀을 바꿀 수 없어요 (기록을 지우거나 새 대회로 만드세요)' : '', onclick: () => (c.unit && c.unit !== 'individual' ? bwUnitEdit(c, upd) : bwTeamEdit(c, upd)) }, '✏️ 팀 수정'),
@@ -923,19 +1016,26 @@ function bwBuild(c, redraw, rerender) {
   // 경기 기록 목록
   const hist = X.games.length > 1 || g.log.length ? h('section', { class: 'card' }, h('div', { class: 'cz-ch' }, h('b', null, '경기 기록')),
     h('div', { class: 'bw-hist' }, X.games.map((x, i) => { const s = bwCalc(c, x, X); return h('button', { type: 'button', class: 'bw-hrow' + (i === X.cur ? ' on' : ''), onclick: () => { X.cur = i; upd(); } },
-      h('b', null, `경기 ${i + 1}`), h('span', null, `${X.teams[0].name} ${s.sc[0]} : ${s.sc[1]} ${X.teams[1].name}`), h('span', { class: 'muted' }, s.win != null ? `${X.teams[s.win].name} 승` : x.log.length ? '진행 중' : '시작 전')); }))) : null;
+      h('b', null, `경기 ${i + 1}`), h('span', null, `${X.teams[0].name} ${s.sc[0]} : ${s.sc[1]} ${X.teams[1].name}`), h('span', { class: 'muted' }, s.win != null ? `${X.teams[s.win].name} 승` : s.draw ? '무승부' : x.log.length ? '진행 중' : '시작 전')); }))) : null;
   return [head, board, orderCard, statsCard, hist].filter(Boolean);
 }
 
 /* ---------- 대회 만들기 ---------- */
 function wizard(onCreate) {
-  const d = { bw: { size: 2, every: 5, target: 21 }, name: '', icon: '', format: 'league', legs: 1, pts: { w: 3, d: 1, l: 0 }, draw: true, tie: 'diff', third: false, seed: 'random', scoring: 'score', useTarget: false, target: 11, sets: 3, courts: 1, unit: 'individual', classes: 4, classNames: [], split: false, mCourts: null };
+  const d = { sport: '', _applied: '', teamSize: null, prelim: null, bw: { size: 2, every: 5, target: 21 }, name: '', icon: '', format: 'league', legs: 1, pts: { w: 3, d: 1, l: 0 }, draw: true, tie: 'diff', third: false, seed: 'random', scoring: 'score', useTarget: false, target: 11, sets: 3, courts: 1, unit: 'individual', classes: 4, classNames: [], split: false, mCourts: null };
   const people = new Set(roster().map((s) => s.num));
   const T = { teams: [1, 2, 3, 4].map((n) => ({ id: uid(), name: `${n}팀`, members: [] })), pool: roster().map((s) => s.num), gmode: 'equal', pick: null };
   // 청백전용: 청팀·백팀 두 팀, 실력이 고르게 나뉘도록(상위·하위 섞어서) 기본 설정, 한 학생이 두 팀에 들어가지 않음
   const TB = { teams: [{ id: uid(), name: '청팀', members: [] }, { id: uid(), name: '백팀', members: [] }], pool: roster().map((s) => s.num), gmode: 'equal', method: 'mixed', noDup: true, canSep: true, fixedMsg: '청팀 · 백팀 두 팀이에요', pick: null, src: new Set() };
   let step = 0;
-  const wicf = iconField(d);
+  const prevBox = h('div', { class: 'cz-prevbox' }), updPrev = () => prevBox.replaceChildren(showPreset(presetFor(d.name, d.icon)));
+  const wicf = iconField(d, updPrev);
+  /* 종목 기준 인원으로 팀 수 정하기: 학생 수 ÷ 기준 인원 (최소 2팀). 이미 학생을 넣은 팀이 있으면 그대로 둠 */
+  const fitTeams = () => {
+    if (!d.teamSize || d.unit !== 'team' || T.teams.some((t) => t.members.length)) return;
+    const n = roster().length, cnt = Math.max(2, Math.floor(n / d.teamSize));
+    T.teams = Array.from({ length: cnt }, (_, i) => ({ id: uid(), name: `${i + 1}팀`, members: [] })); T.pool = roster().map((s) => s.num); T.per = null;
+  };
   const STEPS = ['대회 방식', '참가 단위', '경기 규칙', '참가자'], STEPS_BW = ['대회 방식', '참가 단위', '경기 규칙', '팀 나누기'];
   const SB = { side: {}, names: ['청팀', '백팀'] };   // 팀·반대항 청백전: 팀·반을 청/백으로
   const bwUnits = () => (d.unit === 'class' ? Array.from({ length: d.classes }, (_, i) => ({ id: 'c' + i, name: (d.classNames[i] || '').trim() || `${i + 1}반` }))
@@ -955,12 +1055,12 @@ function wizard(onCreate) {
     const steps = h('div', { class: 'cz-steps' }, NAMES.map((n, i) => h('span', { class: 'cz-stp' + (i === step ? ' on' : i < step ? ' done' : '') }, h('i', null, i + 1), n)));
     let content;
     if (step === 0) {
-      const nm = h('input', { value: d.name, placeholder: '예: 5학년 피구 리그', maxlength: 30, oninput: (e) => { d.name = e.target.value; nextBtn.disabled = !d.name.trim(); wicf.refresh(); } });
-      setTimeout(() => nm.focus(), 0);
-      content = h('div', null, h('div', { class: 'field' }, h('label', null, '대회 이름 (종목)'), nm), wicf,
+      const nm = h('input', { value: d.name, placeholder: '예: 5학년 피구 리그', maxlength: 30, oninput: (e) => { d.name = e.target.value; nextBtn.disabled = !d.name.trim(); wicf.refresh(); updPrev(); } });
+      setTimeout(() => nm.focus(), 0); updPrev();
+      content = h('div', null, h('div', { class: 'field' }, h('label', null, '대회 이름 (종목)'), nm), wicf, prevBox,
         h('div', { class: 'cz-opts three' }, big('format', 'league', '리그', '모든 참가자가 서로 겨루고 승점으로 순위를 정해요'), big('format', 'tournament', '토너먼트', '지면 탈락, 이기면 다음 경기로 올라가요'),
           big('format', 'bw', '청백전', '청·백 두 팀으로 나눠 겨루고, 점수가 쌓이면 선수(또는 팀·반)가 돌아가며 교체돼요')));
-    } else if (isBW && step === 2) { content = bwRuleBody(d, rd);
+    } else if (isBW && step === 2) { content = h('div', null, presetBanner(d), bwRuleBody(d, rd));
     } else if (isBW && step === 3) {
       if (d.unit === 'individual') content = bwTeamBody(d, TB, rd);
       else {
@@ -974,14 +1074,20 @@ function wizard(onCreate) {
             : !bwSidesOk(us, SB) ? h('p', { class: 'cz-note warn' }, '청팀과 백팀에 하나 이상씩 있어야 해요.') : null);
       }
     } else if (step === 1) {
-      const ub = (val, title, desc) => { const b = big('unit', val, title, desc); if (isBW) b.addEventListener('click', () => { d.bw.size = val === 'individual' ? 2 : 1; rd(); }); return b; };
-      content = h('div', null, h('div', { class: 'cz-opts three' }, isBW
+      const P = presetByKey(d.sport);
+      const ub = (val, title, desc) => { const b = big('unit', val, title, desc); if (isBW) b.addEventListener('click', () => { if (!(P && P.kind === 'team')) { d.bw.size = val === 'individual' ? (P && P.kind === 'racket' ? P.size : 2) : 1; } rd(); }); return b; };
+      // 종목에 따라: 라켓은 단식/복식, 팀 종목은 팀 설명에 기준 인원
+      const ib = (val, title, desc, size) => { const b = big('unit', val, title, desc); b.addEventListener('click', () => { if (size !== undefined) d.teamSize = size; fitTeams(); rd(); }); return b; };
+      const opts = isBW
         ? [ub('individual', '개인', '학생들을 청팀·백팀으로 나눠 한두 명씩 돌아가며 나서요'), ub('team', '팀', '팀(모둠)을 만들어 청팀·백팀으로 나누고, 팀이 돌아가며 나서요'), ub('class', '반대항', '반들을 청팀·백팀으로 나누고, 반이 돌아가며 나서요')]
-        : [big('unit', 'individual', '개인', '학생 한 명 한 명이 참가해요'), big('unit', 'team', '팀', '학생들을 모아 팀을 만들어요'), big('unit', 'class', '반대항', '반끼리 겨뤄요')]),
+        : P && P.kind === 'racket'
+          ? [ib('individual', '단식', '한 명씩 겨뤄요', 1), Object.assign(ib('team', '복식', '두 명이 한 팀이 돼요', 2), { className: 'cz-opt' + (d.unit === 'team' && d.teamSize === 2 ? ' on' : '') }), ib('class', '반대항', '반끼리 겨뤄요')]
+          : [ib('individual', '개인', '학생 한 명 한 명이 참가해요'), ib('team', '팀', P && P.kind === 'team' ? `학생들을 모아 팀을 만들어요 · ${P.name} 한 팀 ${P.size}명 기준` : '학생들을 모아 팀을 만들어요', P && P.size ? P.size : undefined), ib('class', '반대항', '반끼리 겨뤄요')];
+      content = h('div', null, h('div', { class: 'cz-opts three' }, opts),
         d.unit === 'class' ? setRow('반 숫자', '', stepper(d.classes, 2, 30, (v) => { d.classes = v; rd(); })) : null,
         d.unit === 'class' && !isBW ? h('p', { class: 'cz-note' }, '대회를 만들면 대진표만 먼저 생겨요. 경기 날짜·교시·장소는 만든 뒤 "경기 일정"에서 경기마다 하나씩 등록해요.') : null,
         d.unit !== 'class' && roster().length < 2 ? h('div', { class: 'banner warn' }, '명렬표가 비어 있어요. 학급 기초설정에서 먼저 입력해 주세요.') : null);
-    } else if (step === 2) content = h('div', null, rulesBody(d, rd, isL, {}));
+    } else if (step === 2) content = h('div', null, presetBanner(d), rulesBody(d, rd, isL, {}));
     else {
       if (d.unit === 'individual') content = h('div', null, h('div', { class: 'cz-pool-h' }, h('b', null, '참가 학생'), h('span', { class: 'muted' }, `${people.size}명 · 누르면 빠지거나 들어가요`),
         h('button', { class: 'sm', type: 'button', onclick: () => { roster().forEach((s) => people.add(s.num)); rd(); } }, '모두'), h('button', { class: 'sm', type: 'button', onclick: () => { people.clear(); rd(); } }, '없음')),
@@ -993,13 +1099,18 @@ function wizard(onCreate) {
       const games = isL ? (n * (n - 1) / 2) * d.legs : Math.max(0, n - 1) + (d.third && n >= 4 ? 1 : 0);
       const emptyT = d.unit === 'team' && T.teams.some((t) => !t.members.length);
       content.append(h('p', { class: 'cz-note' }, n < 2 ? '참가자를 둘 이상 골라 주세요.' : emptyT ? '빈 팀이 있어요. 학생을 넣거나 팀 수를 줄여 주세요.' : `참가 ${n}${d.unit === 'class' ? '반' : d.unit === 'team' ? '팀' : '명'} · 모두 ${games}경기${!isL && P > n ? ` · 부전승 ${P - n}` : ''}`));
+      if (!isL && !d.split && n >= 3) { const PT = prelimText(n);   // 대진 크기: 부전승이 있으면 '예선 → 다음 라운드'로 볼 수도 있어요
+        if (PT.by) { const cur = d.prelim != null ? (d.prelim ? 'pre' : 'full') : PT.by > PT.real ? 'pre' : 'full';
+          content.append(setRow('대진 크기', cur === 'pre' ? `부전승 없이, 예선 ${PT.real}경기를 이긴 쪽이 ${roundName(PT.size / 4)}에 올라가요` : `부전승 ${PT.by}${d.unit === 'class' ? '반' : d.unit === 'team' ? '팀' : '명'}은 다음 라운드로 바로 올라가요`,
+            seg(cur, [['full', PT.full], ['pre', PT.pre]], (v) => { d.prelim = v === 'pre'; rd(); }))); } }
     }
     const scr = body.closest('.cz-dlg'), keepTop = scr ? scr.scrollTop : 0, keepStep = rd._step === step;
     body.replaceChildren(steps, h('div', { class: 'cz-wbody' }, content));
     if (scr && keepStep) scr.scrollTop = keepTop;   // 칸이 늘어나도 화면이 튀지 않게
     rd._step = step;
     const ok = isBW ? [!!d.name.trim(), true, true, bwOk()][step] : [!!d.name.trim(), true, true, (() => { const es = entrants(); return es.length >= 2 && !(d.unit === 'team' && T.teams.some((t) => !t.members.length)); })()][step];
-    var nextBtn = h('button', { class: 'primary', disabled: !ok, onclick: () => { if (step < last) { step++; rd(); } else create(); } }, step < last ? '다음' : '대회 만들기');
+    var nextBtn = h('button', { class: 'primary', disabled: !ok, onclick: () => { if (step === 0) { const P = presetFor(d.name, d.icon), k = P ? P.key + '|' + d.format : ''; if (!P) { d.sport = ''; d._applied = ''; } else if (k !== d._applied) { applyPreset(d, P); d._applied = k; fitTeams(); } }   // 종목 규칙은 한 번만 (같은 종목이면 다시 덮어쓰지 않음)
+      if (step < last) { step++; rd(); } else create(); } }, step < last ? '다음' : '대회 만들기');
     foot.replaceChildren(h('div', null, step > 0 ? h('button', { onclick: () => { step--; rd(); } }, '이전') : null), h('div', { class: 'row', style: 'gap:6px' }, h('button', { onclick: dl.close }, '취소'), nextBtn));
   };
   const createBW = () => {
@@ -1007,7 +1118,7 @@ function wizard(onCreate) {
       const us = bwUnits(), es = us.map((u, i) => ({ id: 'e' + i, name: u.name, members: u.members || [] }));
       const team = (t) => ({ name: (SB.names[t] || '').trim() || (t ? '백팀' : '청팀'), order: us.map((u, i) => (SB.side[u.id] === t ? i : null)).filter((i) => i != null), cap: null });
       const bw = { size: d.bw.size, every: d.bw.every, target: d.bw.target, teams: [team(0), team(1)], games: [{ log: [] }], cur: 0 };
-      const c = { id: uid(), name: d.name.trim(), icon: d.icon || sportIcon(d.name), format: 'bw', unit: d.unit, created: Date.now(), legs: 1, pts: { w: 3, d: 1, l: 0 }, draw: false, tie: 'diff', third: false, scoring: 'score', target: d.bw.target, sets: 3, courts: 1, entrants: es, res: {}, out: {}, big: {}, live: {}, bw };
+      const c = { id: uid(), name: d.name.trim(), icon: d.icon || sportIcon(d.name), sport: d.sport || undefined, format: 'bw', unit: d.unit, created: Date.now(), legs: 1, pts: { w: 3, d: 1, l: 0 }, draw: false, tie: 'diff', third: false, scoring: 'score', target: d.bw.target, sets: 3, courts: 1, entrants: es, res: {}, out: {}, big: {}, live: {}, bw };
       dl.close(); onCreate(c); return;
     }
     const es = [], idxOf = new Map(), roll = roster();
@@ -1016,7 +1127,7 @@ function wizard(onCreate) {
     const bw = { size: d.bw.size, every: d.bw.every, target: d.bw.target };
     if (TB.teams.length === 4) { bw.split = true; bw.sel = 0; bw.sets = [{ dv: 'm', teams: [mk(0), mk(1)], games: [{ log: [] }], cur: 0 }, { dv: 'f', teams: [mk(2), mk(3)], games: [{ log: [] }], cur: 0 }]; }
     else { bw.teams = [mk(0), mk(1)]; bw.games = [{ log: [] }]; bw.cur = 0; }
-    const c = { id: uid(), name: d.name.trim(), icon: d.icon || sportIcon(d.name), format: 'bw', unit: 'individual', created: Date.now(), legs: 1, pts: { w: 3, d: 1, l: 0 }, draw: false, tie: 'diff', third: false, scoring: 'score', target: d.bw.target, sets: 3, courts: 1, entrants: es, res: {}, out: {}, big: {}, live: {}, bw };
+    const c = { id: uid(), name: d.name.trim(), icon: d.icon || sportIcon(d.name), sport: d.sport || undefined, format: 'bw', unit: 'individual', created: Date.now(), legs: 1, pts: { w: 3, d: 1, l: 0 }, draw: false, tie: 'diff', third: false, scoring: 'score', target: d.bw.target, sets: 3, courts: 1, entrants: es, res: {}, out: {}, big: {}, live: {}, bw };
     dl.close(); onCreate(c);
   };
   const create = () => {
@@ -1024,7 +1135,7 @@ function wizard(onCreate) {
     let es = entrants(); const isL = d.format === 'league';
     if (!isL && d.seed === 'random') es = shuffle(es);
     es = es.map((e, i) => ({ ...e, id: 'e' + i }));
-    const c = { id: uid(), name: d.name.trim(), icon: d.icon || sportIcon(d.name), format: d.format, unit: d.unit, created: Date.now(), legs: d.legs, pts: { ...d.pts }, draw: isL && d.draw, tie: d.scoring === 'wdl' ? 'h2h' : d.tie, third: d.third,
+    const c = { id: uid(), name: d.name.trim(), icon: d.icon || sportIcon(d.name), sport: d.sport || undefined, ...(d.format === 'tournament' && d.prelim != null ? { prelim: d.prelim } : {}), format: d.format, unit: d.unit, created: Date.now(), legs: d.legs, pts: { ...d.pts }, draw: isL && d.draw, tie: d.scoring === 'wdl' ? 'h2h' : d.tie, third: d.third,
       scoring: d.scoring, target: d.scoring === 'score' && d.useTarget ? d.target : null, sets: d.sets, courts: d.courts, entrants: es, res: {}, out: {}, big: {}, live: {} };
     const ids = es.map((_, i) => i);
     if (!d.split && d.unit === 'team' && T.gmode === 'sep') { d.split = true; splitCourtsOn(d); c.courts = d.courts; toast(`팀을 남녀 따로 짜서 ${isL ? '리그' : '토너먼트'}와 경기장도 남녀 따로 나눴어요`); }
@@ -1047,7 +1158,7 @@ function wizard(onCreate) {
 /* ---------- 설정 고치기 ---------- */
 function editDialog(c, onSave) {
   const played = Object.keys(c.res).length > 0, isL = c.format === 'league', hasDraw = Object.values(c.res).some((r) => r && r.w === 'd');
-  const d = { unit: c.unit, split: !!c.split, mCourts: c.mCourts || null, name: c.name, icon: c.icon || '', legs: c.legs, pts: { ...c.pts }, draw: !!c.draw, tie: c.tie, third: !!c.third, scoring: c.scoring, useTarget: !!c.target, target: c.target || 11, sets: c.sets || 3, courts: c.courts, names: c.entrants.map((e) => e.name) };
+  const d = { sport: c.sport || '', unit: c.unit, split: !!c.split, mCourts: c.mCourts || null, name: c.name, icon: c.icon || '', legs: c.legs, pts: { ...c.pts }, draw: !!c.draw, tie: c.tie, third: !!c.third, scoring: c.scoring, useTarget: !!c.target, target: c.target || 11, sets: c.sets || 3, courts: c.courts, names: c.entrants.map((e) => e.name) };
   const body = h('div'); const foot = h('div', { class: 'cz-foot-in' });
   const dl = dialog('대회 설정', body, foot);
   const icf = iconField(d);
@@ -1087,17 +1198,129 @@ function editDialog(c, onSave) {
 }
 
 /* ---------- 경기 결과 적기 ---------- */
+/* ---------- 볼링 점수판 (10프레임) ----------
+   한 사람 = 칸 21개: 1~9프레임은 2칸씩, 10프레임은 3칸. 칸 값: 'X'(스트라이크) '/'(스페어) '-'(0) '0'~'9' 또는 '' */
+const BOWL_N = 21;
+const bowlBlank = () => Array(BOWL_N).fill('');
+const bowlVal = (v) => (v === 'X' ? 10 : v === '-' ? 0 : /^\d$/.test(v) ? Number(v) : null);
+/* 칸 i가 새 핀(10개)으로 시작하는 칸인지: 1~9프레임의 첫 칸, 10프레임은 앞 칸이 X이거나 / 일 때 */
+function bowlFresh(cells, i) {
+  if (i < 18) return i % 2 === 0;
+  if (i === 18) return true;
+  if (i === 19) return cells[18] === 'X';
+  return cells[19] === 'X' || cells[19] === '/';
+}
+/* 칸을 쓸 수 있는지 (스트라이크 다음 칸, 10프레임 보너스 칸) */
+function bowlOpen(cells, i) {
+  if (i < 18) return i % 2 === 0 || cells[i - 1] !== 'X';
+  if (i === 20) return cells[18] === 'X' || cells[19] === '/';
+  return true;
+}
+/* 적은 값을 칸 규칙에 맞게: 10 → X, 앞 칸과 합이 10 → /, 넘치면 '' */
+function bowlParse(raw, cells, i) {
+  let v = String(raw || '').trim().toUpperCase().replace(/[ＸX×ｘ]/g, 'X');
+  if (!v) return '';
+  if (v === '0') v = '-';
+  if (v === 'X' || v === '10') return bowlFresh(cells, i) ? 'X' : (bowlVal(cells[i - 1]) === 0 ? '/' : '');
+  const prev = bowlFresh(cells, i) ? null : bowlVal(cells[i - 1]);
+  if (v === '/') return prev != null && prev < 10 ? '/' : '';
+  if (v === '-') return '-';
+  if (!/^\d$/.test(v)) return '';
+  const n = Number(v);
+  if (prev != null) { if (prev + n === 10) return '/'; if (prev + n > 10) return ''; }
+  return v;
+}
+/* 쓰러뜨린 핀을 차례대로 (프레임 경계도 함께) */
+function bowlPins(cells) {
+  const frames = [];
+  for (let f = 0; f < 10; f++) {
+    const idx = f < 9 ? [2 * f, 2 * f + 1] : [18, 19, 20], rolls = [];
+    for (const i of idx) {
+      const v = cells[i]; if (!v || !bowlOpen(cells, i)) break;
+      const p = v === '/' ? 10 - (rolls.length ? rolls[rolls.length - 1] : 0) : bowlVal(v);
+      if (p == null) break; rolls.push(p);
+      if (f < 9 && v === 'X') break;
+    }
+    frames.push(rolls);
+  }
+  return frames;
+}
+/* 보너스를 포함한 프레임별 누적 점수와 합계. 덜 끝난 프레임은 지금까지 쓰러뜨린 핀 수만 더해요 */
+function bowlScore(cells) {
+  const frames = bowlPins(cells || []), flat = frames.flat(), cum = []; let tot = 0, pos = 0;
+  frames.forEach((r, f) => {
+    if (!r.length) { cum.push(null); return; }
+    let sc = r.reduce((a, b) => a + b, 0);
+    if (f < 9) {
+      if (r[0] === 10) sc = 10 + (flat[pos + 1] || 0) + (flat[pos + 2] || 0);
+      else if (r.length === 2 && r[0] + r[1] === 10) sc = 10 + (flat[pos + 2] || 0);
+    }
+    pos += r.length; tot += sc; cum.push(tot);
+  });
+  return { total: tot, cum, frames };
+}
+/* 한쪽(참가자) 점수판: 팀이면 팀원마다 한 줄, 팀 점수는 합계 */
+function bowlPlayers(c, ei) {
+  const e = c.entrants[ei] || { name: '?' }, all = roster();
+  const mem = c.unit === 'team' ? (e.members || []).map((n) => { const s = all.find((x) => x.num === n); return s ? s.name : n + '번'; }) : [];
+  return mem.length ? mem : [e.name];
+}
+function bowlSide(c, k, ei, cells, rd) {
+  const names = bowlPlayers(c, ei);
+  while (cells.length < names.length) cells.push(bowlBlank());
+  const tot = names.reduce((a, _, p) => a + bowlScore(cells[p]).total, 0);
+  return h('div', { class: 'cz-bowl-side' },
+    h('div', { class: 'cz-bowl-head' }, h('b', null, c.entrants[ei] ? c.entrants[ei].name : '?'), h('span', { class: 'cz-bowl-tot' }, names.length > 1 ? `팀 합계 ${tot}` : `${tot}점`)),
+    names.map((nm, p) => {
+      const cl = cells[p], S = bowlScore(cl);
+      return h('div', { class: 'cz-bowl-row' }, names.length > 1 ? h('div', { class: 'cz-bowl-nm' }, nm, h('small', null, ` ${S.total}`)) : null,
+        h('div', { class: 'cz-bowl-frames' }, Array.from({ length: 10 }, (_, f) => h('div', { class: 'cz-bowl-f' + (f === 9 ? ' ten' : '') },
+          h('small', { class: 'cz-bowl-no' }, f + 1),
+          h('div', { class: 'cz-bowl-cells' }, (f < 9 ? [2 * f, 2 * f + 1] : [18, 19, 20]).map((i) => h('input', {
+            class: 'cz-bowl-c', value: cl[i] || '', maxlength: 2, inputmode: 'text', autocomplete: 'off', 'data-k': `${k}-${p}-${i}`, disabled: !bowlOpen(cl, i), 'aria-label': `${nm} ${f + 1}프레임 ${i < 18 ? (i % 2) + 1 : i - 17}번째`,
+            onfocus: (ev) => ev.target.select(),
+            onkeydown: (ev) => { if (ev.key === 'Backspace' && !ev.target.value) { const j = i - 1; if (j >= 0) { ev.preventDefault(); const el = ev.target.closest('.cz-bowl-row').querySelector(`[data-k="${k}-${p}-${j}"]`); if (el && !el.disabled) { cl[j] = ''; rd(`${k}-${p}-${j}`); } } } },
+            oninput: (ev) => {
+              const t = ev.target.value.trim();
+              if (cl[i] === '1' && /^1[1-9]$/.test(t)) {   // 1을 적고 기다리던 칸에 다른 숫자: 1은 그대로 두고 새 숫자는 다음 칸으로
+                let j = i + 1; while (j < BOWL_N && !bowlOpen(cl, j)) j++;
+                if (j < BOWL_N) { cl[j] = bowlParse(t[1], cl, j); let nx = j; if (cl[j]) for (let q = j + 1; q < BOWL_N; q++) if (bowlOpen(cl, q)) { nx = q; break; } rd(`${k}-${p}-${nx}`); return; }
+              }
+              const v = bowlParse(t === '10' ? '10' : t.slice(-1), cl, i);
+              cl[i] = v;
+              const wait = v === '1' && bowlFresh(cl, i) && t === '1';   // 1 다음에 0을 적어 10(=X)이 될 수 있으니 이 칸에서 기다림
+              for (let j = i + 1; j < BOWL_N; j++) if (!bowlOpen(cl, j)) cl[j] = '';   // 스트라이크 다음 칸 등은 비움
+              let nx = null; if (v && !wait) { for (let j = i + 1; j < BOWL_N; j++) if (bowlOpen(cl, j)) { nx = j; break; } }   // 다음 칸으로
+              rd(nx != null ? `${k}-${p}-${nx}` : `${k}-${p}-${i}`);
+            } }))),
+          h('b', { class: 'cz-bowl-cum' }, S.cum[f] != null ? S.cum[f] : ''))),
+        h('div', { class: 'cz-bowl-sum' }, h('small', null, '합계'), h('b', null, S.total))));
+    }));
+}
+/* 결과 창의 볼링 부분 */
+function bowlBody(c, m, st, rd) {
+  return h('div', { class: 'cz-bowl' }, bowlSide(c, 'a', m.a, st.a, rd), bowlSide(c, 'b', m.b, st.b, rd),
+    h('p', { class: 'muted cz-bowl-help' }, 'X = 스트라이크 · / = 스페어 · - = 0. 숫자를 적으면 다음 칸으로 넘어가요. 10을 적으면 X, 앞 칸과 합이 10이면 /로 바뀌어요.'));
+}
+const bowlTotal = (cells) => (cells || []).reduce((a, cl) => a + bowlScore(cl).total, 0);
 function resultDialog(c, m, nm, onSave, onDelete) {
   const r = m.res, needWinner = c.format !== 'league' || !c.draw;
   let sa = r && r.sa != null ? r.sa : 0, sb = r && r.sb != null ? r.sb : 0;
   const max = c.scoring === 'sets' ? Math.ceil(c.sets / 2) : 999, goal = c.scoring === 'sets' ? max : c.target || 0;
   const body = h('div'), foot = h('div', { class: 'cz-foot-in' });
   const title = m.name || `${m.r + 1}라운드`;
-  const dl = dialog(title, body, foot, 'mid');
+  const isB = c.scoring === 'bowling';
+  const dl = dialog(title, body, foot, isB ? 'wide' : 'mid');
   const done = (res) => { dl.close(); onSave(res); };
-  const rd = () => {
+  const bst = isB ? { a: ((r && r.bowl && r.bowl.a) || []).map((x) => x.slice()), b: ((r && r.bowl && r.bowl.b) || []).map((x) => x.slice()) } : null;
+  const rd = (focusK) => {
     const head = h('div', { class: 'row', style: 'gap:6px;margin-bottom:6px;justify-content:flex-start' }, m.no ? h('span', { class: 'cz-badge' }, `${m.no}경기`) : null, c.courts > 1 && m.court ? h('span', { class: 'cz-badge' }, `${m.court}경기장`) : null);
-    if (c.scoring === 'wdl') {
+    if (isB) {
+      body.replaceChildren(head, bowlBody(c, m, bst, rd));
+      sa = bowlTotal(bst.a.slice(0, bowlPlayers(c, m.a).length)); sb = bowlTotal(bst.b.slice(0, bowlPlayers(c, m.b).length));
+      if (sa === sb && needWinner && (sa || sb)) body.append(h('p', { class: 'muted', style: 'text-align:center;color:var(--danger);margin:4px 0 0;font-size:13px' }, `${sa} : ${sb} 동점이에요. 비기면 저장할 수 없어요.`));
+      const f = focusK && body.querySelector(`[data-k="${focusK}"]`); if (f) setTimeout(() => f.focus(), 0);
+    } else if (c.scoring === 'wdl') {
       body.replaceChildren(head, h('div', { class: 'cz-wdl' },
         h('button', { type: 'button', class: 'cz-opt' + (r && r.w === 'a' ? ' on' : ''), onclick: () => done({ sa: null, sb: null, w: 'a' }) }, h('b', null, nm(m.a)), h('span', null, '승리')),
         needWinner ? null : h('button', { type: 'button', class: 'cz-opt' + (r && r.w === 'd' ? ' on' : ''), onclick: () => done({ sa: null, sb: null, w: 'd' }) }, h('b', null, '무승부'), h('span', null, ' ')),
@@ -1114,7 +1337,7 @@ function resultDialog(c, m, nm, onSave, onDelete) {
     }
     foot.replaceChildren(h('div', { class: 'row', style: 'gap:6px' }, r ? h('button', { class: 'danger', onclick: () => done(null) }, '기록 지우기') : null,
       onDelete ? h('button', { class: 'ghost', title: '이 경기를 일정에서 아예 빼요', onclick: async () => { if (!await uiConfirm('이 경기를 일정에서 삭제할까요? 기록도 함께 지워져요.')) return; dl.close(); onDelete(); } }, '경기 삭제') : null),
-      h('div', { class: 'row', style: 'gap:6px' }, h('button', { onclick: dl.close }, '취소'), c.scoring === 'wdl' ? null : h('button', { class: 'primary', disabled: sa === sb && needWinner, onclick: () => done({ sa, sb, w: sa > sb ? 'a' : sb > sa ? 'b' : 'd' }) }, '저장')));
+      h('div', { class: 'row', style: 'gap:6px' }, h('button', { onclick: dl.close }, '취소'), c.scoring === 'wdl' ? null : h('button', { class: 'primary', disabled: sa === sb && needWinner, onclick: () => done({ sa, sb, w: sa > sb ? 'a' : sb > sa ? 'b' : 'd', ...(isB ? { bowl: { a: bst.a.slice(0, bowlPlayers(c, m.a).length), b: bst.b.slice(0, bowlPlayers(c, m.b).length) } } : {}) }) }, '저장')));
   };
   rd();
 }
@@ -1387,9 +1610,13 @@ function compView(c, redraw) {
       if (dv) c.dslots[dv] = t; else c.slots = t;
       Object.keys(c.live || {}).forEach((k) => { if (k.startsWith((dv || '') + 't0-')) delete c.live[k]; }); upd(); toast('자리를 바꿨어요');
     };
-    main = h('div', { class: 'cz-brs' }, brs.map((b, k) => h('section', { class: 'card' },
+    const bb = brs.find((b) => b.byes);
+    const preToggle = bb && bb.rounds.length >= 2 ? (() => { const T = prelimText(bb.rounds[0].length * 2 - bb.byes);
+      return h('div', { class: 'cz-pretg' }, h('span', { class: 'muted' }, '대진 크기'), seg(bb.prelim ? 'pre' : 'full', [['full', T.full], ['pre', T.pre]], (v) => { c.prelim = v === 'pre'; upd(); }),
+        h('small', { class: 'muted' }, '경기 짝은 그대로고 보이는 모양만 바뀌어서, 기록이 있어도 바꿀 수 있어요')); })() : null;
+    main = h('div', { class: 'cz-brs' }, preToggle, brs.map((b, k) => h('section', { class: 'card' },
       h('div', { class: 'cz-ch' }, h('b', null, b.dv ? h('span', { class: 'cz-badge dv-' + b.dv, style: 'margin-right:6px;font-size:15px' }, DIVN[b.dv]) : null, '대진표', b.dv && b.final.w != null ? h('span', { class: 'cz-champtag', style: 'margin-left:8px' }, `우승 · ${nm(b.final.w)}`) : null),
-        k === 0 ? h('span', { class: 'muted cz-draghint' }, '첫 경기의 이름(또는 부전승 칸)을 끌어서 다른 자리에 놓으면 서로 바뀌어요 · 휴대폰은 길게 누른 뒤 끌기') : null),
+        k === 0 ? h('span', { class: 'muted cz-draghint' }, b.prelim ? '예선 경기의 이름을 끌어서 다른 자리에 놓으면 서로 바뀌어요 (부전승 칸을 옮기려면 위에서 16강부터 보기로 바꿔요)' : '첫 경기의 이름(또는 부전승 칸)을 끌어서 다른 자리에 놓으면 서로 바뀌어요 · 휴대폰은 길게 누른 뒤 끌기') : null),
       hScroll(bracketEl(c, b, nm, open, null, onSwap(b.dv))))), canSched ? schedCard() : null);
   }
   let top = ent;
@@ -1426,7 +1653,7 @@ function bracketEl(c, br, nm, open, force, onSwap) {
   // 3·4위전 카드는 준결승 두 경기 사이에 놓음 (선으로 잇지 않음)
   const semi = br.third && br.rounds.length >= 2 ? br.rounds.length - 2 : -1;
   const cols = br.rounds.map((ms, r) => h('div', { class: 'cz-bcol' }, h('span', { class: 'cz-bname' }, ms[0].name), h('div', { class: 'cz-bms' + (r === semi ? ' has-third' : '') },
-    ms.map((x) => h('div', { class: 'cz-bcell' }, bmBox(c, x, nm, open), r === br.rounds.length - 1 && x.w != null ? h('span', { class: 'cz-champtag' }, `우승 · ${nm(x.w)}`) : null)),
+    ms.map((x) => h('div', { class: 'cz-bcell' + (br.prelim && r === 0 && x.bye ? ' ghost' : '') }, bmBox(c, x, nm, open), r === br.rounds.length - 1 && x.w != null ? h('span', { class: 'cz-champtag' }, `우승 · ${nm(x.w)}`) : null)),
     r === semi ? h('div', { class: 'cz-bthird' }, h('span', { class: 'cz-bname' }, '3·4위전'), bmBox(c, br.third, nm, open)) : null)));
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('class', 'cz-blines');
   wrap.append(svg, ...cols);
@@ -1442,7 +1669,8 @@ function bracketEl(c, br, nm, open, force, onSwap) {
     for (let r = 1; r < br.rounds.length; r++) br.rounds[r].forEach((m) => {
       const to = box(m.key); if (!to) return;
       [0, 1].forEach((s) => {
-        const src = br.rounds[r - 1][m.i * 2 + s], f = box(src.key); if (!f) return;
+        const src = br.rounds[r - 1][m.i * 2 + s]; if (br.prelim && r === 1 && src.bye) return;   // 예선 모드: 부전승은 바로 8강 자리에 (선 없음)
+        const f = box(src.key); if (!f) return;
         const win = src.w != null && !!src.res;
         let d;
         if (vert) { const x1 = f.l + f.w / 2, y1 = f.t + f.h, x2 = to.l + to.w / 2, y2 = to.t, my = (y1 + y2) / 2; d = `M${x1},${y1} V${my} H${x2} V${y2}`; }
@@ -1681,10 +1909,15 @@ APP.pages.contest = () => {
           h('span', { class: 'cz-cbar' }, bar(pct, icOf(x)), h('em', null, C.missing.has(x.id) ? '기록 없음' : pct + '%'))); })),
       h('div', { class: 'cz-topbtns' }, h('button', { class: 'sm primary', onclick: create }, '+ 대회 만들기'), h('button', { class: 'sm', onclick: () => archiveBox(redraw) }, '보관함' + (kept ? ` ${kept}` : '')), APP.takeWidthBtn ? APP.takeWidthBtn() : null));
     if (!live.length) return wrap.replaceChildren(top, h('div', { class: 'card cz-empty' }, h('div', { class: 'muted', style: 'margin-bottom:14px' }, '진행 중인 대회가 없어요. 먼저 새 대회를 만들어 주세요.'), h('button', { class: 'primary big', onclick: create }, '+ 대회 만들기')));
+    // 다시 그려도 보던 자리 그대로: 잠깐 높이를 붙잡아 두고, 그린 뒤 스크롤 위치를 되돌림
+    const sc = document.scrollingElement || document.documentElement, keepY = sc.scrollTop, keepH = wrap.offsetHeight;
+    if (keepH) wrap.style.minHeight = keepH + 'px';
     const body = h('div', null, APP.loading());
     wrap.replaceChildren(top, body);
     const c = await getContest(C.cur).catch((e) => { toast(errMsg(e), true); return null; });
-    if (c) return body.replaceChildren(compView(c, redraw));
+    const release = () => { sc.scrollTop = keepY; requestAnimationFrame(() => { sc.scrollTop = keepY; wrap.style.minHeight = ''; }); };
+    if (c) { body.replaceChildren(compView(c, redraw)); release(); return; }
+    release();
     const it = C.index.list.find((x) => x.id === C.cur);
     body.replaceChildren(h('div', { class: 'card placeholder' },
       h('p', null, it ? `"${it.name}" 대회의 기록을 찾을 수 없어요. 목록에만 남아 있는 대회예요.` : '대회 기록을 불러오지 못했어요.'),

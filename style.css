@@ -950,7 +950,7 @@ button.primary .ic-hwp, button.primary .ic-docx, button.primary .ic-xlsx, button
 .cz-run em { display: block; font-style: normal; font-size: 22px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.18)); }
 .cz-prog .cz-run em { font-size: 26px; }
 .cz-cbar .cz-run em, .rec-prog .cz-run em { font-size: 18px; }
-.cz-run.roll em { animation: czRoll 1.1s ease-in-out infinite; }
+/* 굴러가는(빙글빙글) 움직임은 없앰 */
 .cz-run.hop em { animation: czHop .6s ease-in-out infinite; }
 .cz-run.sway em { animation: czSway 1.4s ease-in-out infinite; }
 @keyframes czRoll { 0% { transform: translateY(0) rotate(0); } 25% { transform: translateY(-7px) rotate(90deg); } 50% { transform: translateY(0) rotate(180deg); } 75% { transform: translateY(-4px) rotate(270deg); } 100% { transform: translateY(0) rotate(360deg); } }
@@ -1592,3 +1592,55 @@ body.cz-dragging, body.cz-dragging * { cursor: grabbing !important; user-select:
 .bw-sidecol input.bw-sidenm { font-weight: 800; width: 100%; max-width: 180px; }
 .bw-sidecol .cz-chip small { font-weight: 500; opacity: .7; }
 @media (max-width: 560px) { .bw-sidecols { grid-template-columns: 1fr; } }
+/* 그림 아이콘 (피구공·배구공): 글자 크기에 맞춰 */
+img.cz-icsvg { width: 1em; height: 1em; display: inline-block; vertical-align: -0.12em; object-fit: contain; user-select: none; -webkit-user-drag: none; }
+.cz-run em img.cz-icsvg { width: 1.05em; height: 1.05em; vertical-align: middle; }
+.cz-icnow img.cz-icsvg { vertical-align: middle; }
+/* 볼링 점수판 */
+.cz-bowl { display: flex; flex-direction: column; gap: 12px; }
+.cz-bowl-side { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; overflow-x: auto; }
+.cz-bowl-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.cz-bowl-tot { font-weight: 800; font-size: 18px; font-variant-numeric: tabular-nums; }
+.cz-bowl-row { display: flex; align-items: stretch; gap: 6px; }
+.cz-bowl-row + .cz-bowl-row { margin-top: 6px; }
+.cz-bowl-nm { width: 72px; flex: none; font-weight: 700; font-size: 13px; display: flex; flex-direction: column; justify-content: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cz-bowl-nm small { color: var(--sub); font-weight: 600; }
+.cz-bowl-frames { display: flex; flex: 1; min-width: 560px; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; }
+.cz-bowl-f { flex: 2; display: flex; flex-direction: column; align-items: stretch; border-right: 1px solid #cbd5e1; min-width: 0; }
+.cz-bowl-f.ten { flex: 3; border-right: 0; }
+.cz-bowl-no { text-align: center; font-size: 10px; color: var(--sub); background: #f1f5f9; line-height: 16px; }
+.cz-bowl-cells { display: flex; justify-content: flex-end; }
+.cz-bowl-c { width: 26px !important; min-width: 0; height: 26px; padding: 0 !important; margin: 0; text-align: center; font-weight: 800; font-size: 14px; border: 0 !important; border-left: 1px solid #e2e8f0 !important; border-bottom: 1px solid #e2e8f0 !important; border-radius: 0 !important; text-transform: uppercase; }
+.cz-bowl-c:disabled { background: #f8fafc; }
+.cz-bowl-c:focus { outline: 2px solid var(--primary); outline-offset: -2px; }
+.cz-bowl-cum { text-align: center; font-size: 15px; min-height: 24px; line-height: 24px; font-variant-numeric: tabular-nums; }
+.cz-bowl-sum { flex: none; width: 54px; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; }
+.cz-bowl-sum b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.cz-bowl-sum small { font-size: 10px; color: var(--sub); }
+.cz-bowl-help { font-size: 12px; margin: 0; }
+/* 종목 규칙 미리보기·안내 */
+.cz-preset { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-radius: 10px; background: #eef6ff; border: 1px solid #bfdbfe; margin: 8px 0 10px; line-height: 1.45; }
+.cz-preset.none { background: #f8fafc; border-color: var(--line); }
+.cz-preset-ic { font-size: 26px; line-height: 1; flex: none; }
+.cz-preset b { display: block; font-size: 14px; }
+.cz-preset small { display: block; color: var(--sub); font-size: 12px; }
+/* 청백전 팀전: 출전 선수를 이름 묶음으로 */
+.bw-court.many { display: block; }
+.bw-court.many > small { display: block; color: var(--sub); font-size: 12px; margin-bottom: 4px; }
+.bw-mem { display: flex; flex-wrap: wrap; gap: 4px; }
+.bw-mem span { padding: 3px 8px; border-radius: 999px; background: rgba(255,255,255,.75); border: 1px solid rgba(0,0,0,.08); font-weight: 700; font-size: 13px; }
+/* 토너먼트 예선 모드 */
+.cz-pretg { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; }
+.cz-pretg small { font-size: 12px; }
+.cz-bcell.ghost { visibility: hidden; pointer-events: none; }
+/* 경기 목록이 좁을 때(680px 이하): 위 줄에 번호·배지, 아래 줄 전체에 "이름 vs 이름" (이름은 한 줄, 넘치면 …) */
+@container (max-width: 680px) {
+  .cz-mrow, .cz-mrow.cv { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); row-gap: 4px; }
+  .cz-mrow.dg { grid-template-columns: 22px minmax(0, 1fr) auto minmax(0, 1fr); }
+  .cz-mrow.dg .cz-grip { grid-row: 1 / 3; }
+  .cz-mmeta, .cz-mrow.cv .cz-mtop { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .cz-mrow.dg .cz-mmeta { grid-column: 2 / -1; }
+  .cz-mrow > .cz-ma, .cz-mrow > .cz-mb, .cz-mrow > .cz-msc { padding-top: 0; }
+  .cz-mrow > .cz-ma, .cz-mrow > .cz-mb { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .cz-mrow > .cz-ma .cz-mem, .cz-mrow > .cz-mb .cz-mem { display: inline; margin-left: 4px; }
+}
